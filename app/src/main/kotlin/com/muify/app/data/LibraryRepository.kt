@@ -79,10 +79,23 @@ private data class RecentPlaysFile(
  * cursor tick never re-serializes and fsyncs a multi-MB library.json or invalidates UI caches.
  */
 @Serializable
-private data class SyncStateFile(
+internal data class SyncStateFile(
     val telegram: TelegramSyncState = TelegramSyncState(),
     val cloud: CloudArchiveState = CloudArchiveState(),
 )
+
+/** Serializes the sync-state sidecar (Telegram + cloud cursors, watermarks and token). */
+internal fun encodeSyncStateJson(json: Json, data: AppData): String =
+    json.encodeToString(SyncStateFile.serializer(), SyncStateFile(telegram = data.telegram, cloud = data.cloud))
+
+/**
+ * Applies a saved sync-state sidecar to [data]. Malformed sidecars are ignored so a corrupt small
+ * file can never prevent the library from loading; version changes do not reset cloud state.
+ */
+internal fun applySyncStateJson(json: Json, data: AppData, text: String): AppData {
+    val saved = runCatching { json.decodeFromString(SyncStateFile.serializer(), text) }.getOrNull() ?: return data
+    return data.copy(telegram = saved.telegram, cloud = saved.cloud)
+}
 
 /**
  * Single source of truth for the on-device music library.
@@ -306,12 +319,24 @@ class LibraryRepository(
         writeData(_data.value)
     }
 
+    /**
+     * Cancels any debounced sidecar write and immediately writes sync_state.json for the current
+     * snapshot. Used by cloud sync so the watermark is durable before the sync reports success.
+     */
+    suspend fun flushSyncState(): Unit = withContext(io) {
+        syncStatePersistJob?.cancel()
+        syncStatePersistJob = null
+        writeMutex.withLock {
+            runCatching { writeSyncStateFile(_data.value) }
+                .onFailure { Log.w(TAG, "Failed to persist sync state", it) }
+        }
+        Unit
+    }
+
     private fun applySyncStateFile(data: AppData): AppData {
         if (!syncStateFile.exists()) return data
-        val saved = runCatching {
-            json.decodeFromString(SyncStateFile.serializer(), syncStateFile.readText())
-        }.getOrNull() ?: return data
-        return data.copy(telegram = saved.telegram, cloud = saved.cloud)
+        val text = runCatching { syncStateFile.readText() }.getOrNull() ?: return data
+        return applySyncStateJson(json, data, text)
     }
 
     private fun applyRecentPlaysFile(data: AppData): AppData {
@@ -379,7 +404,7 @@ class LibraryRepository(
     }
 
     private fun scheduleSyncStatePersist(data: AppData = _data.value) {
-        val snapshot = SyncStateFile(telegram = data.telegram, cloud = data.cloud)
+        val content = encodeSyncStateJson(json, data)
         syncStatePersistJob?.cancel()
         syncStatePersistJob = scope.launch(io) {
             delay(RECENT_PERSIST_DEBOUNCE_MS)
@@ -388,7 +413,7 @@ class LibraryRepository(
                     writeSidecarFile(
                         dest = syncStateFile,
                         tmpName = "sync_state.json.tmp",
-                        content = json.encodeToString(SyncStateFile.serializer(), snapshot),
+                        content = content,
                     )
                 }.onFailure { Log.w(TAG, "Failed to persist sync state", it) }
             }
@@ -451,11 +476,10 @@ class LibraryRepository(
     }
 
     private fun writeSyncStateFile(data: AppData) {
-        val snapshot = SyncStateFile(telegram = data.telegram, cloud = data.cloud)
         writeSidecarFile(
             dest = syncStateFile,
             tmpName = "sync_state.json.tmp",
-            content = json.encodeToString(SyncStateFile.serializer(), snapshot),
+            content = encodeSyncStateJson(json, data),
         )
     }
 

@@ -1,7 +1,5 @@
 package com.muify.app.cloud
 
-import com.muify.app.data.LibraryRepository
-import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LocalImportSource
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.CloudArchiveState
@@ -70,11 +68,11 @@ data class CloudArchiveProgress(
  * A sync fetches `/v1/stats`, paginates `/v1/archive/{artists,albums,tracks}`, merges the result
  * through [CloudMerge] (cloud wins on conflicts, local-only data and playlists are never touched)
  * and, when cloud downloads are enabled, streams `/v1/tracks/{id}/audio` for cloud tracks that are
- * missing locally through [LocalFileImporter]. Local audio files are never deleted.
+ * missing locally through [CloudAudioImporter]. Local audio files are never deleted.
  */
 class CloudArchiveManager(
-    private val repository: LibraryRepository,
-    private val localImporter: LocalFileImporter,
+    private val repository: CloudArchiveRepository,
+    private val localImporter: CloudAudioImporter,
     private val client: CloudArchiveClient,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -303,26 +301,29 @@ class CloudArchiveManager(
         syncNow(trigger)
     }
 
-    /** Starts a cloud sync on the IO dispatcher. Overlapping calls are rejected. */
-    fun syncNow(trigger: String = "manual") {
+    /**
+     * Starts a cloud sync on the IO dispatcher. Overlapping calls are rejected. Returns the
+     * started job (or null when the sync could not start) so tests can await completion.
+     */
+    fun syncNow(trigger: String = "manual"): Job? {
         val state = repository.data.value.cloud
         val announceAlways = trigger == "manual" || trigger == "connect"
         if (state.token.isBlank()) {
             if (trigger == "manual") _messages.tryEmit("Connect your cloud archive first.")
-            return
+            return null
         }
         val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl)
         if (baseUrl == null) {
             if (announceAlways) _messages.tryEmit(INVALID_URL_MESSAGE)
-            return
+            return null
         }
         if (!running.compareAndSet(false, true)) {
             if (announceAlways) _messages.tryEmit("Cloud archive sync is already running")
-            return
+            return null
         }
         val myGeneration = generation.get()
         val token = state.token
-        syncJob = scope.launch(io) {
+        val job = scope.launch(io) {
             var finalProgress: CloudArchiveProgress? = null
             try {
                 finalProgress = runSync(myGeneration, token, baseUrl, trigger)
@@ -338,6 +339,8 @@ class CloudArchiveManager(
                 running.set(false)
             }
         }
+        syncJob = job
+        return job
     }
 
     /**
@@ -939,6 +942,9 @@ class CloudArchiveManager(
                     pendingCloudTrackIds = remainingPending,
                 )
             }
+            // Persist the watermark immediately instead of waiting for the debounced sidecar
+            // write, so a process kill right after sync cannot restart the next sync from 0.
+            repository.flushSyncState()
         }
         val announce = trigger == "manual" || trigger == "connect" ||
             report.tracksAdded > 0 || report.tracksUpdated > 0 || audioDownloaded > 0 || audioFailed > 0
@@ -974,19 +980,32 @@ class CloudArchiveManager(
         val seenCursors = HashSet<String>()
         var cursor: String? = null
         var pages = 0
-        while (pages < MAX_PAGES_PER_COLLECTION) {
+        while (true) {
             currentCoroutineContext().ensureActive()
             val page = fetch(cursor)
             if (page.serverTime > 0L) onServerTime(page.serverTime)
             items += filter(page.items)
             pages++
             onProgress(items.size)
-            val next = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
-            if (page.items.isEmpty()) break
-            if (next == cursor || !seenCursors.add(next)) break
+            val next = page.nextCursor?.takeIf { it.isNotBlank() } ?: return items
+            // Never report an incomplete manifest as success: advancing the watermark after a
+            // truncated fetch would permanently skip every page that was not read.
+            if (pages >= MAX_PAGES_PER_COLLECTION) {
+                throw CloudApiException(
+                    statusCode = null,
+                    errorCode = "incomplete_manifest",
+                    message = "The cloud archive manifest is too large to finish in one sync. Try again.",
+                )
+            }
+            if (page.items.isEmpty() || next == cursor || !seenCursors.add(next)) {
+                throw CloudApiException(
+                    statusCode = null,
+                    errorCode = "incomplete_manifest",
+                    message = "The cloud archive sent an incomplete manifest. Try again.",
+                )
+            }
             cursor = next
         }
-        return items
     }
 
     /**
@@ -1049,6 +1068,7 @@ class CloudArchiveManager(
                             lastError = message,
                         )
                     }
+                    repository.flushSyncState()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1097,7 +1117,9 @@ class CloudArchiveManager(
         if (report.tracksAdded > 0) parts += "${report.tracksAdded} ${if (report.tracksAdded == 1) "track" else "tracks"} added"
         if (report.tracksUpdated > 0) parts += "${report.tracksUpdated} updated"
         if (report.artistsAdded > 0) parts += "${report.artistsAdded} ${if (report.artistsAdded == 1) "artist" else "artists"} added"
+        if (report.artistsUpdated > 0) parts += "${report.artistsUpdated} ${if (report.artistsUpdated == 1) "artist" else "artists"} updated"
         if (report.albumsAdded > 0) parts += "${report.albumsAdded} ${if (report.albumsAdded == 1) "album" else "albums"} added"
+        if (report.albumsUpdated > 0) parts += "${report.albumsUpdated} ${if (report.albumsUpdated == 1) "album" else "albums"} updated"
         return if (parts.isEmpty()) "Cloud archive up to date — nothing new to merge" else "Merged cloud archive: ${parts.joinToString(", ")}"
     }
 
@@ -1115,7 +1137,9 @@ class CloudArchiveManager(
             if (report.tracksAdded > 0) change += "+${report.tracksAdded} ${if (report.tracksAdded == 1) "track" else "tracks"}"
             if (report.tracksUpdated > 0) change += "${report.tracksUpdated} updated"
             if (report.artistsAdded > 0) change += "${report.artistsAdded} ${if (report.artistsAdded == 1) "artist" else "artists"}"
+            if (report.artistsUpdated > 0) change += "${report.artistsUpdated} ${if (report.artistsUpdated == 1) "artist" else "artists"} updated"
             if (report.albumsAdded > 0) change += "${report.albumsAdded} ${if (report.albumsAdded == 1) "album" else "albums"}"
+            if (report.albumsUpdated > 0) change += "${report.albumsUpdated} ${if (report.albumsUpdated == 1) "album" else "albums"} updated"
             parts += "Cloud archive merged: ${change.joinToString(", ")}"
         } else {
             parts += "Cloud archive up to date"
@@ -1148,14 +1172,14 @@ class CloudArchiveManager(
 
     companion object {
         // Full archive sync: 500 items/page × 500 pages = up to 250k items per collection,
-        // enough for the complete cloud catalogue of ~583 artists.
-        private const val PAGE_LIMIT = CloudArchiveClient.MAX_PAGE_LIMIT
-        private const val MAX_PAGES_PER_COLLECTION = 500
+        // covering the current catalogue (585 artists, ~34k albums, ~160k tracks).
+        internal const val PAGE_LIMIT = CloudArchiveClient.MAX_PAGE_LIMIT
+        internal const val MAX_PAGES_PER_COLLECTION = 500
         private const val MAX_AUDIO_DOWNLOADS_PER_SYNC = 25
         private const val CLOUD_TRACK_ID_PREFIX = "tr-"
         private const val CLOUD_TRACK_FETCH_PARALLELISM = 4
         /** Overlap subtracted from the server watermark so mid-sync updates are re-fetched. */
-        private const val INCREMENTAL_OVERLAP_MS = 60_000L
+        internal const val INCREMENTAL_OVERLAP_MS = 60_000L
         private const val QUEUE_DEBOUNCE_MS = 1_500L
         private val REQUEST_FOLLOW_UP_DELAYS_MS = longArrayOf(15_000L, 30_000L, 60_000L, 120_000L, 300_000L)
         private const val AUTO_SYNC_START_DELAY_MS = 2_000L

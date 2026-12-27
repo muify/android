@@ -6,6 +6,8 @@ import coil.ImageLoader
 import com.muify.app.catalog.CatalogService
 import com.muify.app.cloud.CloudArchiveClient
 import com.muify.app.cloud.CloudArchiveManager
+import com.muify.app.cloud.LibraryCloudArchiveRepository
+import com.muify.app.cloud.LibraryCloudAudioImporter
 import com.muify.app.data.LibraryRepository
 import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LyricsRepository
@@ -64,8 +66,8 @@ class AppContainer(context: Context) {
         scope = appScope,
     )
     val cloudArchive: CloudArchiveManager = CloudArchiveManager(
-        repository = repository,
-        localImporter = localImporter,
+        repository = LibraryCloudArchiveRepository(repository),
+        localImporter = LibraryCloudAudioImporter(localImporter),
         client = CloudArchiveClient(httpClient),
         scope = appScope,
     )

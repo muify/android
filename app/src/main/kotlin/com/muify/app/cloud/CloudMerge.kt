@@ -140,6 +140,22 @@ data class CloudMergeResult(
  *    cloud-linked track (no user playlist is ever modified).
  */
 object CloudMerge {
+    /**
+     * Hard cap for the generated Cloud Archive system playlist. Large archives can link well
+     * over 140k tracks; 250k matches the Linux client's `MAX_PLAYLIST_TRACKS` fix in v1.0.2.
+     */
+    internal const val MAX_CLOUD_PLAYLIST_TRACKS = 250_000
+
+    /** Clamps a generated playlist's track ids to [limit], preserving manifest order. */
+    internal fun capCloudPlaylistTrackIds(
+        ids: List<String>,
+        limit: Int = MAX_CLOUD_PLAYLIST_TRACKS,
+    ): List<String> = when {
+        limit <= 0 -> emptyList()
+        ids.size <= limit -> ids
+        else -> ids.subList(0, limit).toList()
+    }
+
     fun artistKey(name: String?): String = CloudText.normalize(name)
 
     fun albumKey(artistName: String?, albumTitle: String?): String =
@@ -551,7 +567,7 @@ object CloudMerge {
                 id = MuifyIds.CLOUD_PLAYLIST,
                 name = "Cloud Archive",
                 description = "Music merged from your Muify Cloud archive.",
-                trackIds = linkedIds.distinct(),
+                trackIds = capCloudPlaylistTrackIds(linkedIds.distinct()),
                 createdAt = now,
                 updatedAt = now,
                 isEditable = false,
@@ -563,8 +579,10 @@ object CloudMerge {
         val existing = playlists[index]
         // Set lookups keep this O(n): the Cloud Archive playlist can hold tens of thousands of ids.
         val existingIds = existing.trackIds.toHashSet()
-        val ordered = existing.trackIds.filter { it in linkedSet }.distinct() +
-            linkedIds.filterNot { it in existingIds }.distinct()
+        val ordered = capCloudPlaylistTrackIds(
+            existing.trackIds.filter { it in linkedSet }.distinct() +
+                linkedIds.filterNot { it in existingIds }.distinct(),
+        )
         val updated = existing.copy(
             name = existing.name.ifBlank { "Cloud Archive" },
             description = existing.description.ifBlank { "Music merged from your Muify Cloud archive." },
