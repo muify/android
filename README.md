@@ -46,12 +46,24 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.0.0**.
 
 ## Install
 
+### Android
+
 Download the latest APK from [GitHub Releases](https://github.com/muify/android/releases).
 
 - Android 8.0 (API 26) or newer.
 - The first install asks you to allow installs from your browser or file manager. In-app updates
   ask you to allow "Install unknown apps" for Muify once.
 - Releases are signed; keep updating from the same source so Android accepts newer versions.
+
+### Linux desktop client
+
+One command installs the latest Linux release into `~/.local/bin/muify` (with desktop entry and icon):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
+```
+
+See [muify/linux](https://github.com/muify/linux) for AppImage/.deb details, source builds and the Linux client's in-app updates.
 
 ## Build from source
 
@@ -125,7 +137,7 @@ docs/                     architecture, sources, updates, privacy, Spotify impor
 ## Platforms
 
 - **Android** — this repository.
-- **Linux** — planned; see [muify/linux](https://github.com/muify/linux).
+- **Linux** — desktop client at [muify/linux](https://github.com/muify/linux) (Electron, AppImage/.deb, in-app GitHub Releases updates).
 
 ## Credits & licences
 

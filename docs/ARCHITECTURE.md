@@ -142,7 +142,7 @@ See [UPDATES.md](UPDATES.md).
 
 ## Known limitations
 
-- Android only in this repository; a Linux client is planned separately.
+- Android only in this repository; the Linux desktop client lives at [muify/linux](https://github.com/muify/linux).
 - Internet Archive is not a mainstream catalog; licences are uploader-supplied.
 - HTTP download queue state is in memory; partial `.part` files are reused on re-enqueue.
 - Torrent archives inside RAR/7z are not extracted; audio files only.
