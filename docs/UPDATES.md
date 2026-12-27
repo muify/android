@@ -80,3 +80,25 @@ with the Android debug key and cannot be updated by a release-signed APK (and vi
 The update source is fixed to `muify/android` via `BuildConfig.UPDATE_REPO`. If you fork the app
 and publish your own releases, change `UPDATE_REPO`, `SOURCE_URL`, and `RELEASES_URL` in
 `app/build.gradle.kts` and use your own signing key and application id.
+
+## Data and sync progress across updates
+
+Installing an update never clears or resets app data. The updater hands the APK to Android's
+normal package installer as an **in-place update**:
+
+- same `applicationId` (`com.muify.app`), same release signing key, and a higher `versionCode`
+  (`UpdateManager` validates both the package name and that the APK's versionCode is newer than
+  the running app before opening the installer);
+- Android keeps `/data/user/0/com.muify.app/` untouched: `library/library.json`, playlists,
+  likes, listening history, downloaded audio/covers, `sync_state.json`, folder-sync manifests,
+  Telegram sync state, playback queue, and update preferences all survive;
+- sync watermarks (for example the cloud-archive `lastCatalogSyncAt` cursor, pending download
+  requests, folder fingerprints and Telegram update offsets) are loaded from disk on launch, so
+  the next sync is incremental instead of starting from scratch;
+- version migrations in the app must be additive and idempotent; never change the applicationId
+  or signing key, and never ask users to uninstall before updating.
+
+Do not run `adb install --uninstall`/`pm clear` in release instructions — those remove data.
+For the cloud-archive edition, keep `lastCatalogSyncAt`, `cloudTracksImported`,
+`pendingCloudTrackIds`, and the sidecar `sync_state.json` intact across updates; only the
+incremental manifest `since=` cursor advances.

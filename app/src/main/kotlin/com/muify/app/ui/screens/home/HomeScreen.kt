@@ -258,20 +258,16 @@ private fun HomeHeader(onProfileClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(Brush.linearGradient(ProfileGradient))
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "M",
-                    style = MuifyType.CardTitle.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.sp,
-                        lineHeight = 18.sp,
-                    ),
-                    color = MuifyColors.Black,
-                    maxLines = 1,
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = MuifyColors.Black,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

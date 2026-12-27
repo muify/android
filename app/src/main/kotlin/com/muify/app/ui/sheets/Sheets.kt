@@ -1162,7 +1162,7 @@ fun ProfileSheet(
     }
     val avatarBrush = remember {
         Brush.linearGradient(
-            colors = listOf(MuifyColors.Green, Color(0xFF18B7A6)),
+            colors = listOf(MuifyColors.GreenBright, MuifyColors.GreenPressed),
             start = Offset.Zero,
             end = Offset.Infinite,
         )
@@ -1182,18 +1182,15 @@ fun ProfileSheet(
                 Box(
                     modifier = Modifier
                         .size(64.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(18.dp))
                         .background(avatarBrush),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "M",
-                        style = MuifyType.Display.copy(
-                            fontSize = 28.sp,
-                            lineHeight = 28.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                        ),
-                        color = MuifyColors.Black,
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = MuifyColors.Black,
+                        modifier = Modifier.size(36.dp),
                     )
                 }
                 Spacer(Modifier.height(12.dp))

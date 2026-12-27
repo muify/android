@@ -2,7 +2,9 @@ package com.muify.app.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -243,6 +245,15 @@ class UpdateManager(
             _messages.tryEmit("The update file is missing. Download it again.")
             return false
         }
+        // Never hand a mismatched, older or non-Muify APK to the installer. This is a normal
+        // in-place Android update (same applicationId + signing key + higher versionCode), so
+        // Android keeps all app data (library, playlists, sync cursors and settings) intact.
+        val validationError = validateDownloadedApk(file)
+        if (validationError != null) {
+            _state.update { it.copy(downloadedPath = null, progress = null, error = validationError) }
+            _messages.tryEmit(validationError)
+            return false
+        }
         if (!appContext.packageManager.canRequestPackageInstalls()) {
             _state.update { it.copy(installNeedsPermission = true) }
             _messages.tryEmit("Allow installs from Muify, then tap Install update again")
@@ -273,6 +284,35 @@ class UpdateManager(
             false
         }
     }
+
+    /**
+     * Validates the downloaded APK before installation. Only an APK for this application id with
+     * a higher versionCode than the running app is accepted; reinstall/downgrade attempts are
+     * rejected so update installs always use Android's in-place data-preserving update path.
+     */
+    private fun validateDownloadedApk(file: File): String? {
+        val archive: PackageInfo = appContext.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            ?: return "The downloaded file isn't a valid Android app. Download the update again."
+        if (archive.packageName != appContext.packageName) {
+            return "The downloaded update belongs to a different app and was not installed."
+        }
+        val incomingCode = archive.longVersionCodeCompat()
+        val currentCode = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCodeCompat()
+        }.getOrNull() ?: 0L
+        if (incomingCode <= currentCode) {
+            return "This update is not newer than the installed version, so it was not installed."
+        }
+        return null
+    }
+
+    private fun PackageInfo.longVersionCodeCompat(): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            versionCode.toLong()
+        }
 
     /** Clears a previous install-permission hint when the user returns to Settings. */
     fun clearInstallPermissionHint() {
