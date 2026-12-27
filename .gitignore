@@ -26,3 +26,9 @@ signing.properties
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Agent/tooling and extra private material (never commit)
+.claude/
+fixtures/
+*.pem
+*.p12

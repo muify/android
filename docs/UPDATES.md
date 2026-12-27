@@ -92,13 +92,12 @@ normal package installer as an **in-place update**:
 - Android keeps `/data/user/0/com.muify.app/` untouched: `library/library.json`, playlists,
   likes, listening history, downloaded audio/covers, `sync_state.json`, folder-sync manifests,
   Telegram sync state, playback queue, and update preferences all survive;
-- sync watermarks (for example the cloud-archive `lastCatalogSyncAt` cursor, pending download
-  requests, folder fingerprints and Telegram update offsets) are loaded from disk on launch, so
-  the next sync is incremental instead of starting from scratch;
+- sync watermarks, cursors, folder fingerprints, pending requests and Telegram update offsets
+  are loaded from disk on launch, so the next sync continues incrementally instead of starting
+  from scratch;
 - version migrations in the app must be additive and idempotent; never change the applicationId
   or signing key, and never ask users to uninstall before updating.
 
 Do not run `adb install --uninstall`/`pm clear` in release instructions — those remove data.
-For the cloud-archive edition, keep `lastCatalogSyncAt`, `cloudTracksImported`,
-`pendingCloudTrackIds`, and the sidecar `sync_state.json` intact across updates; only the
-incremental manifest `since=` cursor advances.
+Any feature that syncs with a remote service must persist its cursor and queue state in
+app-private storage and resume from them after an update, never resetting on version changes.
