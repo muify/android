@@ -12,6 +12,8 @@ data class PlaylistPage(
     val nextOffset: Int = 0,
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
+    /** Number of rows on this page recovered from the Muify Cloud archive instead of local data. */
+    val cloudResolved: Int = 0,
 )
 
 /** Bounds of one playlist page in [trackIds] order. Pure Kotlin so paging edge cases are testable. */

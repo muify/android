@@ -1,5 +1,6 @@
 package com.muify.app.download
 
+import com.muify.app.cloud.CloudAudioFetcher
 import com.muify.app.data.LibraryRepository
 import com.muify.app.model.DownloadStatus
 import com.muify.app.model.SourceKind
@@ -72,6 +73,11 @@ class SmartDownloadManager(
     private val torrents: TorrentEngine,
     private val scope: CoroutineScope,
     private val now: () -> Long = { System.currentTimeMillis() },
+    /**
+     * Optional Muify Cloud hook: when cloud downloads are enabled and the track has cloud audio,
+     * it is tried before the legal Internet Archive / torrent pipeline. Null in tests/offline.
+     */
+    private val cloudAudio: CloudAudioFetcher? = null,
 ) {
     private val _states = MutableStateFlow<Map<String, SmartDownloadState>>(emptyMap())
     val states: StateFlow<Map<String, SmartDownloadState>> = _states.asStateFlow()
@@ -414,6 +420,7 @@ class SmartDownloadManager(
                 finishSession(trackId, session)
                 return
             }
+            if (tryCloudAudio(trackId, session, track)) return
             val candidates = resolveCandidates(track)
             var outcome = 0 // 0 continue, 1 parked, 2 gone, 3 empty failure
             synchronized(lock) {
@@ -481,6 +488,84 @@ class SmartDownloadManager(
         return "No exact audio match found for “$title”. Use ⋮ to choose a source manually."
     }
 
+    /**
+     * Tries the Muify Cloud archive first when the user enabled cloud downloads and this track
+     * carries cloud audio. Returns true when the session was completed (or removed) so the
+     * regular pipeline must not run; false falls through to Internet Archive / torrents.
+     */
+    private suspend fun tryCloudAudio(trackId: String, session: Session, track: Track): Boolean {
+        val fetcher = cloudAudio ?: return false
+        val cloud = repository.data.value.cloud
+        if (!cloud.enabled || cloud.token.isBlank()) return false
+        if (track.cloudTrackId.isNullOrBlank() || !track.cloudAudioAvailable) return false
+        val canTry = synchronized(lock) {
+            sessions[trackId] === session && !paused
+        }
+        if (!canTry) return false
+        updateStateIfSession(
+            session,
+            SmartDownloadState(
+                trackId = trackId,
+                phase = SmartDownloadPhase.DOWNLOADING,
+                message = "Downloading from Muify Cloud…",
+                sourceLabel = "Muify Cloud",
+                progress = null,
+            ),
+        )
+        var lastPercent = -1
+        val onCloudProgress: (Long, Long) -> Unit = { downloadedBytes, totalBytes ->
+            if (totalBytes > 0L) {
+                val percent = ((downloadedBytes.coerceAtLeast(0L) * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                if (percent != lastPercent) {
+                    lastPercent = percent
+                    val allowed = synchronized(lock) { sessions[trackId] === session && !paused }
+                    if (allowed) {
+                        updateStateIfSession(
+                            session,
+                            SmartDownloadState(
+                                trackId = trackId,
+                                phase = SmartDownloadPhase.DOWNLOADING,
+                                message = "Downloading from Muify Cloud… $percent%",
+                                sourceLabel = "Muify Cloud",
+                                progress = percent / 100f,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val downloaded = try {
+            fetcher.downloadCloudAudioForTrack(track, onCloudProgress)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+        val latest = repository.data.value.track(trackId)
+        if (latest == null) {
+            finishSession(trackId, session)
+            return true
+        }
+        if (downloaded && isPlayable(latest)) {
+            completeSession(trackId, "Downloaded “${latest.title}” · Muify Cloud", session)
+            return true
+        }
+        val pausedNow = synchronized(lock) { paused && sessions[trackId] === session }
+        if (pausedNow) {
+            updateStateIfSession(session, pausedStateFor(trackId))
+        } else {
+            updateStateIfSession(
+                session,
+                SmartDownloadState(
+                    trackId = trackId,
+                    phase = SmartDownloadPhase.SEARCHING,
+                    message = "Finding best audio match…",
+                ),
+            )
+        }
+        return false
+    }
+
     private suspend fun resolveCandidates(track: Track): List<SmartSourceCandidate> = coroutineScope {
         val explicitUrl = track.downloadUrl?.takeIf { it.isNotBlank() }
             ?: track.sourceUrl?.takeIf { track.source == SourceKind.DIRECT && it.isNotBlank() }
@@ -511,7 +596,7 @@ class SmartDownloadManager(
     }
 
     private suspend fun searchTorrents(track: Track): List<TorrentSearchHit> {
-        // Torrents stay disabled by default unless the user opts in from Settings.
+        // Torrents stay disabled by default on the phone; cloud/legal sources still run.
         if (!repository.data.value.settings.torrentsEnabled) return emptyList()
         val artist = track.artists.firstOrNull()?.name?.trim().orEmpty()
         val title = track.title.trim()

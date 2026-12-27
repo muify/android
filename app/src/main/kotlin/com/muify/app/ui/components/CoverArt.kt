@@ -247,6 +247,15 @@ fun PlaylistCover(
         )
         return
     }
+    if (playlist.id == MuifyIds.CLOUD_PLAYLIST) {
+        CloudArchivePlaylistCover(
+            contentDescription = playlist.name,
+            modifier = modifier,
+            cornerRadius = cornerRadius,
+            shape = shape,
+        )
+        return
+    }
     val remoteCover = playlist.coverUrl?.takeIf { it.isNotBlank() }
     if (remoteCover != null) {
         CoverArt(

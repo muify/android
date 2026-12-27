@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.documentfile.provider.DocumentFile
 import com.muify.app.data.ImportException
 import com.muify.app.data.ImportSummary
+import com.muify.app.cloud.CloudArchiveProgress
 import com.muify.app.di.AppContainer
 import com.muify.app.download.LegalSourceMatch
 import com.muify.app.download.SmartDownloadPhase
@@ -123,7 +124,15 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     val smartDownloadStates: StateFlow<Map<String, SmartDownloadState>> = container.smartDownloads.states
     val folderSyncProgress: StateFlow<FolderSyncProgress> = container.folderSync.progress
     val telegramProgress: StateFlow<TelegramSyncProgress> = container.telegramSync.progress
+    val cloudProgress: StateFlow<CloudArchiveProgress> = container.cloudArchive.progress
     val updateState: StateFlow<UpdateState> = container.updates.state
+
+    private val _cloudConnecting = MutableStateFlow(false)
+    val cloudConnecting: StateFlow<Boolean> = _cloudConnecting.asStateFlow()
+
+    /** Increments after a cloud token is accepted so the UI can clear its input without exposing it. */
+    private val _cloudTokenAccepted = MutableStateFlow(0)
+    val cloudTokenAccepted: StateFlow<Int> = _cloudTokenAccepted.asStateFlow()
 
     private val _telegramConnecting = MutableStateFlow(false)
     val telegramConnecting: StateFlow<Boolean> = _telegramConnecting.asStateFlow()
@@ -172,6 +181,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             container.telegramSync.messages.collect { message -> showMessage(message) }
+        }
+        viewModelScope.launch {
+            container.cloudArchive.messages.collect { message -> showMessage(message) }
         }
         viewModelScope.launch {
             container.updates.messages.collect { message -> showMessage(message) }
@@ -225,7 +237,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             // Telegram automatic sync follows the same lifecycle: startup, resume and a
             // foreground poll, quiet when nothing new was posted.
             container.telegramSync.startMonitoring()
-            // Check GitHub Releases once a day (silent when offline) so Settings can offer an update.
+            // Cloud archive: a quiet cooldown-gated sync on startup/resume while enabled.
+            container.cloudArchive.startMonitoring()
+            // Check GitHub Releases once a day (silent when offline).
             container.updates.checkIfDue()
             if (library.value.syncedFolders.isNotEmpty()) {
                 // Let the first frame settle before scanning folders on startup. Automatic checks
@@ -265,11 +279,12 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun verifyFolderContents(folderId: String) = container.folderSync.verifyContents(folderId)
 
-    /** Lifecycle hooks: automatic folder, Telegram and playback ticks only run while foreground. */
+    /** Lifecycle hooks: automatic folder, Telegram, cloud and playback ticks only run while foreground. */
     fun onAppForeground() {
         container.playback.setAppForeground(true)
         container.folderSync.setAppForeground(true)
         container.telegramSync.setAppForeground(true)
+        container.cloudArchive.setAppForeground(true)
         container.updates.clearInstallPermissionHint()
     }
 
@@ -277,6 +292,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         container.playback.setAppForeground(false)
         container.folderSync.setAppForeground(false)
         container.telegramSync.setAppForeground(false)
+        container.cloudArchive.setAppForeground(false)
     }
 
     fun removeSyncedFolder(folderId: String) {
@@ -325,6 +341,37 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun setTelegramServer(rawUrl: String) = container.telegramSync.setServerUrl(rawUrl)
 
     fun disconnectTelegram() = container.telegramSync.disconnect()
+
+    // ---------------------------------------------------------------------------------------------
+    // Muify Cloud archive
+    // ---------------------------------------------------------------------------------------------
+
+    /** Validates /health + /v1/stats, saves the cloud URL/token/enabled flag, then syncs if enabled. */
+    fun saveCloudConfig(rawUrl: String, rawToken: String, enabled: Boolean) {
+        if (_cloudConnecting.value) return
+        _cloudConnecting.value = true
+        viewModelScope.launch {
+            try {
+                val typedToken = rawToken.trim()
+                if (container.cloudArchive.saveConfig(rawUrl, typedToken, enabled)) {
+                    if (typedToken.isNotEmpty()) _cloudTokenAccepted.update { it + 1 }
+                    if (enabled) container.cloudArchive.syncNow(trigger = "connect")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                showMessage("Couldn't connect to the cloud archive. Try again.")
+            } finally {
+                _cloudConnecting.value = false
+            }
+        }
+    }
+
+    fun setCloudEnabled(enabled: Boolean) = container.cloudArchive.setEnabled(enabled)
+
+    fun syncCloudArchive() = container.cloudArchive.syncNow(trigger = "manual")
+
+    fun disconnectCloud() = container.cloudArchive.disconnect()
 
     // ---------------------------------------------------------------------------------------------
     // In-app updates (GitHub Releases)
@@ -478,8 +525,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
-     * Loads one playlist page (100 ids by default) for the paged Playlist screen. Missing local
-     * ids are skipped, so a damaged playlist never blocks the rest of the list.
+     * Loads one playlist page (100 ids by default) for the paged Playlist screen. Local library
+     * data wins; ids missing locally that look like cloud tracks are resolved from Muify Cloud
+     * and added as metadata-only library tracks. Never blocks the main thread.
      */
     suspend fun loadPlaylistPage(
         playlistId: String,
@@ -490,13 +538,44 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val playlist = playlistFor(snapshot, playlistId)
             ?: return PlaylistPage(offset = offset.coerceAtLeast(0), nextOffset = offset.coerceAtLeast(0))
         val slice = playlistPageSlice(playlist.trackIds, offset, pageSize)
-        return PlaylistPage(
-            tracks = slice.ids.mapNotNull { snapshot.track(it) },
-            offset = slice.offset,
-            nextOffset = slice.nextOffset,
-            hasMore = slice.hasMore,
-            totalCount = slice.totalCount,
-        )
+        if (slice.ids.isEmpty()) {
+            return PlaylistPage(
+                offset = slice.offset,
+                nextOffset = slice.nextOffset,
+                hasMore = slice.hasMore,
+                totalCount = slice.totalCount,
+            )
+        }
+        return withContext(Dispatchers.IO) {
+            val resolved = HashMap<String, Track>(slice.ids.size)
+            val missing = ArrayList<String>()
+            for (id in slice.ids) {
+                val local = snapshot.track(id)
+                if (local != null) resolved[id] = local else missing += id
+            }
+            var cloudResolved = 0
+            if (missing.isNotEmpty()) {
+                val fromCloud = try {
+                    container.cloudArchive.resolveTracks(missing)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    emptyMap()
+                }
+                for ((id, track) in fromCloud) {
+                    resolved[id] = track
+                    cloudResolved++
+                }
+            }
+            PlaylistPage(
+                tracks = slice.ids.mapNotNull { resolved[it] },
+                offset = slice.offset,
+                nextOffset = slice.nextOffset,
+                hasMore = slice.hasMore,
+                totalCount = slice.totalCount,
+                cloudResolved = cloudResolved,
+            )
+        }
     }
 
     fun playLiked(shuffled: Boolean = false) {
@@ -596,6 +675,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val track = library.value.track(trackId) ?: return
         val wasLiked = isLiked(trackId)
         val nowLiked = container.repository.toggleLike(trackId)
+        if (nowLiked) container.cloudArchive.queueArtistsForTracks(listOf(track))
         showMessage(
             if (nowLiked) "Added to Liked Songs" else "Removed from Liked Songs",
             actionLabel = "Undo",
@@ -629,6 +709,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun addToPlaylist(playlistId: String, trackId: String) {
         val playlist = library.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        library.value.track(trackId)?.let { container.cloudArchive.queueArtistsForTracks(listOf(it)) }
         if (playlist.isLiked) {
             if (!isLiked(trackId)) toggleLike(trackId)
             return
@@ -664,7 +745,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
      * source picker). Manual sourcing options are available from the track's 3-dot menu.
      */
     fun smartDownloadTrack(trackId: String) {
-        if (library.value.track(trackId) == null) return
+        val track = library.value.track(trackId) ?: return
+        container.cloudArchive.queueArtistsForTracks(listOf(track))
+        if (!isTrackPlayable(track) && requestCloudDownloadsFor(listOf(track))) return
         container.smartDownloads.request(trackId)
     }
 
@@ -674,8 +757,59 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             showMessage("Already on this device")
             return
         }
+        container.cloudArchive.queueArtistsForTracks(missing)
+        if (requestCloudDownloadsFor(missing)) return
         container.smartDownloads.requestAll(missing.map { it.id })
         if (missing.size > 1) showMessage("Finding best matches for ${missing.size} tracks…")
+    }
+
+    /**
+     * Cloud-first download buttons. When the Muify Cloud provider is configured and enabled,
+     * pressing download on a song/album/artist asks the cloud server for that audio with top
+     * priority; only user-requested tracks are fetched to the phone (never the whole archive).
+     * Tracks whose cloud audio is already available download immediately from the cloud.
+     */
+    private fun requestCloudDownloadsFor(tracks: List<Track>): Boolean {
+        val cloud = library.value.cloud
+        if (!cloud.enabled || cloud.token.isBlank() || tracks.isEmpty()) return false
+        val available = tracks.filter { it.cloudAudioAvailable }
+        val notYetAvailable = tracks.filterNot { it.cloudAudioAvailable }
+        var requested = false
+        if (notYetAvailable.isNotEmpty()) {
+            val albumIds = notYetAvailable.mapNotNull { it.albumId }.distinct()
+            val artistNames = notYetAvailable.map { it.artists.firstOrNull()?.name.orEmpty() }
+                .filter { it.isNotBlank() }
+                .distinct()
+            requested = when {
+                notYetAvailable.size == 1 -> container.cloudArchive.requestCloudDownload(
+                    kind = "track",
+                    tracks = notYetAvailable,
+                )
+                albumIds.size == 1 && notYetAvailable.all { it.albumId == albumIds.first() } -> {
+                    val first = notYetAvailable.first()
+                    container.cloudArchive.requestCloudDownload(
+                        kind = "album",
+                        tracks = notYetAvailable,
+                        artistName = first.artists.firstOrNull()?.name.orEmpty(),
+                        albumTitle = first.albumTitle,
+                    )
+                }
+                artistNames.size == 1 -> container.cloudArchive.requestCloudDownload(
+                    kind = "artist",
+                    tracks = notYetAvailable,
+                    artistName = artistNames.first(),
+                )
+                else -> {
+                    var any = false
+                    for (track in notYetAvailable) {
+                        if (container.cloudArchive.requestCloudDownload(kind = "track", tracks = listOf(track))) any = true
+                    }
+                    any
+                }
+            }
+        }
+        if (available.isNotEmpty()) container.smartDownloads.requestAll(available.map { it.id })
+        return requested || available.isNotEmpty()
     }
 
     fun downloadTrack(track: Track): Boolean {
@@ -688,6 +822,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             showMessage("No download link is available for this track.")
             return false
         }
+        container.cloudArchive.queueArtistsForTracks(listOf(track))
         container.downloads.enqueue(track, url, sourceLabel(track.source))
         showMessage("Download started")
         return true
@@ -700,6 +835,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             showMessage("Nothing to download.")
             return
         }
+        container.cloudArchive.queueArtistsForTracks(entries.map { it.first })
         container.downloads.enqueueAll(entries, sourceLabel)
         showMessage(if (entries.size == 1) "Download started" else "Downloading ${entries.size} tracks")
     }
@@ -710,6 +846,12 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             showMessage("No downloadable MP3 tracks in this release.")
             return
         }
+        container.cloudArchive.queueArtists(
+            buildList {
+                if (item.creator.isNotBlank()) add(item.creator)
+                item.tracks.forEach { track -> addAll(track.artists.map { it.name }) }
+            },
+        )
         container.downloads.enqueueAll(entries, "Internet Archive")
         showMessage("Downloading ${entries.size} tracks")
     }
@@ -865,6 +1007,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         SourceKind.ARCHIVE -> "Internet Archive"
         SourceKind.DIRECT -> "Direct link"
         SourceKind.CATALOG -> "Catalog"
+        SourceKind.CLOUD -> "Muify Cloud"
         else -> "Download"
     }
 
@@ -1012,8 +1155,18 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    suspend fun ensureCatalogAlbum(album: CatalogAlbum, force: Boolean = false): String? =
-        container.catalog.ensureCatalogAlbum(album, force)
+    suspend fun ensureCatalogAlbum(album: CatalogAlbum, force: Boolean = false): String? {
+        val id = container.catalog.ensureCatalogAlbum(album, force)
+        if (id != null) {
+            container.cloudArchive.queueArtists(
+                buildList {
+                    if (album.artistName.isNotBlank()) add(album.artistName)
+                    album.tracks.forEach { track -> addAll(track.artists) }
+                },
+            )
+        }
+        return id
+    }
 
     suspend fun ensureCatalogAlbumFromRelease(artistName: String, release: DiscographyRelease): String? {
         val mbid = release.mbid?.trim()?.takeIf { it.isNotBlank() }
@@ -1030,7 +1183,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             mbid = mbid,
             externalIds = mbid?.let { mapOf("musicbrainz" to it) } ?: emptyMap(),
         )
-        return container.catalog.ensureCatalogAlbum(album)
+        val id = container.catalog.ensureCatalogAlbum(album)
+        if (id != null && artistName.isNotBlank()) container.cloudArchive.queueArtists(listOf(artistName))
+        return id
     }
 
     fun artistNeedsEnrichment(artistId: String): Boolean = container.catalog.artistNeedsEnrichment(artistId)
@@ -1042,8 +1197,11 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         force: Boolean = false,
     ): String? = container.catalog.ensureArtist(artistId, name, mbidHint, force)
 
-    suspend fun ensureCatalogArtist(artist: CatalogArtist): String? =
-        container.catalog.ensureCatalogArtist(artist)
+    suspend fun ensureCatalogArtist(artist: CatalogArtist): String? {
+        val id = container.catalog.ensureCatalogArtist(artist)
+        if (id != null && artist.name.isNotBlank()) container.cloudArchive.queueArtists(listOf(artist.name))
+        return id
+    }
 
     fun refreshArtist(artistId: String, name: String) {
         viewModelScope.launch {
@@ -1051,8 +1209,18 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    suspend fun materializeCatalogTrack(hit: CatalogTrackHit): String? =
-        container.catalog.materializeCatalogTrack(hit)
+    suspend fun materializeCatalogTrack(hit: CatalogTrackHit): String? {
+        val id = container.catalog.materializeCatalogTrack(hit)
+        if (id != null) {
+            container.cloudArchive.queueArtists(
+                buildList {
+                    if (hit.albumArtist.isNotBlank()) add(hit.albumArtist)
+                    addAll(hit.track.artists)
+                },
+            )
+        }
+        return id
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Licensed torrents
@@ -1560,6 +1728,11 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     showMessage(importSummaryText(summary))
                     val newTracks = library.value.tracks.filter { it.id !in idsBefore }
                     autoEnrichTracks(newTracks.map { it.id })
+                    val addedArtists = newTracks
+                        .flatMap { it.artists }
+                        .map { it.name }
+                        .distinct()
+                    if (addedArtists.isNotEmpty()) container.cloudArchive.queueArtists(addedArtists)
                 }
                 .onFailure { error ->
                     val message = when (error) {
@@ -1583,6 +1756,13 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             runCatching { container.localImporter.importUris(uris) }
                 .onSuccess { result ->
                     autoEnrichTracks(result.tracks.map { it.id })
+                    if (result.importedCount > 0) {
+                        val addedArtists = result.tracks
+                            .flatMap { it.artists }
+                            .map { it.name }
+                            .distinct()
+                        if (addedArtists.isNotEmpty()) container.cloudArchive.queueArtists(addedArtists)
+                    }
                     when {
                         result.importedCount > 0 && result.failedCount == 0 ->
                             showMessage("Added ${result.importedCount} ${if (result.importedCount == 1) "track" else "tracks"} to Local Files")

@@ -9,11 +9,13 @@ account system, no backend required, no analytics, and no streaming service inte
 - **Language / UI**: Kotlin 2.4, Jetpack Compose (BOM 2024.09), Material 3, Figtree font.
 - **Playback**: Media3 ExoPlayer + `MediaSessionService` (Media3 1.5.1).
 - **Networking**: OkHttp + kotlinx.serialization; keyless public APIs for catalogs, metadata,
-  lyrics, Internet Archive, and (opt-in) torrent indexes.
+  lyrics, Internet Archive, (opt-in) torrent indexes, and an optional user-configured self-hosted
+  cloud archive.
 - **BitTorrent**: libtorrent4j 2.1.0-35, packaged but **disabled by default** behind an explicit
   opt-in in Settings → Music sources.
 - **Persistence**: `filesDir/library/library.json` plus small sidecar files for recent plays,
-  playback queue, and Telegram sync state. No database and no cloud backup.
+  playback queue, Telegram sync state, and cloud-archive sync state. No database and no cloud
+  backup.
 - **Build**: Gradle 9.3.1, AGP 9.1.1, compile/target SDK 36, min SDK 26, JDK 17 bytecode.
 
 ## Source layout
@@ -27,6 +29,7 @@ app/src/main/kotlin/com/muify/app/
   source/         InternetArchiveSource (search, metadata, MP3 download resolution)
   provider/       MuProvider SPI, registry, keyless metadata/catalog adapters
   catalog/        CatalogService/CatalogMerge (remote search, album tracklists, artist profiles)
+  cloud/          CloudArchiveClient, CloudArchiveManager, CloudMerge (self-hosted archive sync)
   enrich/         MuEnricher and cached artwork pipeline
   search/         MuSearch (exact + typo-tolerant search) and SmartTrackMatcher
   sync/           FolderSyncManager/Planner (SAF folder mirroring, fingerprints, deep verify)
@@ -48,12 +51,13 @@ docs/                     This file, sources, Spotify import, updates, privacy, 
 
 - `Track` — local or metadata-only song. `audioPath` null means metadata-only (downloadable or
   attachable later); `source` records where it came from (`sample`, `archive`, `import`, `direct`,
-  `torrent`, `folder`, `spotify`, `telegram`, `preview`, `catalog`).
+  `torrent`, `folder`, `spotify`, `telegram`, `preview`, `catalog`, `cloud`).
 - `Playlist` — system playlists (`liked-songs`, `local-files`, `telegram-files`,
-  `recently-downloaded`, `recent-plays`) and user playlists. Track order is `trackIds`.
+  `recently-downloaded`, `recent-plays`, `cloud-archive`) and user playlists. Track order is
+  `trackIds`.
 - `AppData` — immutable snapshot of tracks, playlists, settings, enrichment profiles, synced
-  folders, and Telegram state. `AppDataDerivedCache` reuses derived album/artist/track indexes
-  across copies that do not change those collections.
+  folders, Telegram state, and cloud-archive state. `AppDataDerivedCache` reuses derived
+  album/artist/track indexes across copies that do not change those collections.
 - `Settings` — Wi-Fi-only downloads, download quality, gapless flag, license filter, auto-enrich,
   `torrentsEnabled` (default `false`), and `lastOpenedAt`.
 - `AlbumIdentity` — canonical album id from normalized album title + primary artist, shared by
@@ -61,8 +65,9 @@ docs/                     This file, sources, Spotify import, updates, privacy, 
   collapses legacy ids.
 
 `LibraryRepository` is the single writer. Mutations go through `Mutate` helpers that update the
-`StateFlow`, debounce persistence, and keep the recent-plays / Telegram sync sidecars in lockstep.
-The starter library is seeded from `assets/sample_library.json` on first launch.
+`StateFlow`, debounce persistence, and keep the recent-plays / Telegram / cloud-archive sync
+sidecars in lockstep. The starter library is seeded from `assets/sample_library.json` on first
+launch.
 
 ## Playback
 
@@ -90,17 +95,22 @@ The starter library is seeded from `assets/sample_library.json` on first launch.
   addresses rejected), resumable download, foreground notification.
 - **Telegram bot inbox**: user's own `@BotFather` bot token (app-private storage). Polls official
   Bot API for audio posted after the bot joined; optional self-hosted Bot API URL for files >20 MB.
+- **Cloud archive (self-hosted, optional)**: user-configured server URL and API token
+  (app-private storage). Incrementally merges the archive's artists, albums and tracks into the
+  library (cloud wins on conflicts; local files/playlists preserved) and downloads requested
+  cloud audio. No connection is made until a URL and token are saved.
 - **Catalog search & enrichment**: keyless MusicBrainz, Wikipedia, Deezer and iTunes metadata,
   LRCLIB lyrics, Cover Art Archive artwork. Missing album tracks become metadata-only rows.
 
 ## Downloads and smart matching
 
-`SmartDownloadManager` resolves one-tap downloads. It checks a known direct URL, explicitly
-licensed Internet Archive matches, and — **only when the user enabled torrents** — public torrent
-indexes, ranks candidates with `SmartCandidateRanker`/`SmartTorrentMatcher` and falls through on
-failure. Torrent search aggregates Torrents-CSV, BT4G, Knaben and The Pirate Bay; only audio files
-are selected and imported. Manual tools (licensed-source finder, Internet Archive search, direct
-link, file import, torrent sheet) live in the track's ⋮ menu.
+`SmartDownloadManager` resolves one-tap downloads. It tries audio from the user's connected cloud
+archive first, then checks a known direct URL, explicitly licensed Internet Archive matches, and —
+**only when the user enabled torrents** — public torrent indexes, ranks candidates with
+`SmartCandidateRanker`/`SmartTorrentMatcher` and falls through on failure. Torrent search
+aggregates Torrents-CSV, BT4G, Knaben and The Pirate Bay; only audio files are selected and
+imported. Manual tools (licensed-source finder, Internet Archive search, direct link, file
+import, torrent sheet) live in the track's ⋮ menu.
 
 HTTP downloads are resumable with Range and live in an in-process queue. Torrent tasks persist
 across restarts and restore paused. Bulk pause/resume/stop coordinate both engines.
@@ -108,7 +118,8 @@ across restarts and restore paused. Bulk pause/resume/stop coordinate both engin
 ## Music sources and legal policy
 
 - Audio comes from the user's own files, Internet Archive items with CC/PD licences, direct links
-  the user has rights to, an optional user-owned Telegram bot inbox, or opt-in torrents.
+  the user has rights to, an optional user-owned Telegram bot inbox, an optional self-hosted cloud
+  archive server, or opt-in torrents.
 - No unlicensed downloader-bot automation, no DRM circumvention, no streaming-service rippers.
 - Torrents and their public indexes are off by default. Enabling requires an explicit confirmation
   in Settings → Music sources and can be turned off at any time.
@@ -138,7 +149,8 @@ See [UPDATES.md](UPDATES.md).
   backup (`backup_rules.xml`, `data_extraction_rules.xml`).
 - Network requests occur only for the features the user invokes: Internet Archive, metadata and
   catalog providers, lyrics, artwork, torrent indexes/peers (opt-in), Telegram Bot API (when
-  configured), and GitHub Releases (update check).
+  configured), the self-hosted cloud archive (when configured), and GitHub Releases (update
+  check).
 
 ## Known limitations
 

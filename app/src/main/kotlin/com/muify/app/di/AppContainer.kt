@@ -4,6 +4,8 @@ import android.content.Context
 import coil.Coil
 import coil.ImageLoader
 import com.muify.app.catalog.CatalogService
+import com.muify.app.cloud.CloudArchiveClient
+import com.muify.app.cloud.CloudArchiveManager
 import com.muify.app.data.LibraryRepository
 import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LyricsRepository
@@ -61,6 +63,12 @@ class AppContainer(context: Context) {
         client = TelegramBotClient(httpClient),
         scope = appScope,
     )
+    val cloudArchive: CloudArchiveManager = CloudArchiveManager(
+        repository = repository,
+        localImporter = localImporter,
+        client = CloudArchiveClient(httpClient),
+        scope = appScope,
+    )
     val smartDownloads: SmartDownloadManager = SmartDownloadManager(
         repository = repository,
         legalResolver = legalSourceResolver,
@@ -68,6 +76,7 @@ class AppContainer(context: Context) {
         downloads = downloads,
         torrents = torrents,
         scope = appScope,
+        cloudAudio = cloudArchive,
     )
     val lyrics: LyricsRepository = LyricsRepository(httpClient)
     val updates: UpdateManager = UpdateManager(appContext, httpClient, appScope)

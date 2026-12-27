@@ -562,6 +562,7 @@ private fun sourceLabel(track: Track): String = when (track.source) {
     SourceKind.SAMPLE -> "Muify sample library"
     SourceKind.SPOTIFY -> "Spotify export (metadata only)"
     SourceKind.CATALOG -> "Open catalog (metadata only)"
+    SourceKind.CLOUD -> "Muify Cloud archive"
     SourceKind.PREVIEW -> "Preview"
     else -> track.source.ifBlank { "Unknown" }
 }

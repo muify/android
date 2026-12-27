@@ -4,12 +4,16 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.muify.app.BuildConfig
+import com.muify.app.cloud.CloudCatalog
+import com.muify.app.cloud.CloudMerge
+import com.muify.app.cloud.CloudMergeReport
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.AlbumIdentityMigration
 import com.muify.app.model.AlbumProfile
 import com.muify.app.model.AppData
 import com.muify.app.model.ArtistProfile
 import com.muify.app.model.ArtistRef
+import com.muify.app.model.CloudArchiveState
 import com.muify.app.model.DiscographyRelease
 import com.muify.app.model.EnrichmentBundle
 import com.muify.app.model.MuifyIds
@@ -70,13 +74,14 @@ private data class RecentPlaysFile(
 )
 
 /**
- * Small sidecar for Telegram sync state (token, cursors, watermarks). Keeping it out of the
- * debounced full-library write means a background sync poll or cursor tick never re-serializes
- * and fsyncs a multi-MB library.json or invalidates UI data caches.
+ * Small sidecar for Telegram and Muify Cloud sync state (tokens, cursors, watermarks, cached
+ * stats). Keeping these out of the debounced full-library write means a background sync poll or
+ * cursor tick never re-serializes and fsyncs a multi-MB library.json or invalidates UI caches.
  */
 @Serializable
 private data class SyncStateFile(
     val telegram: TelegramSyncState = TelegramSyncState(),
+    val cloud: CloudArchiveState = CloudArchiveState(),
 )
 
 /**
@@ -306,7 +311,7 @@ class LibraryRepository(
         val saved = runCatching {
             json.decodeFromString(SyncStateFile.serializer(), syncStateFile.readText())
         }.getOrNull() ?: return data
-        return data.copy(telegram = saved.telegram)
+        return data.copy(telegram = saved.telegram, cloud = saved.cloud)
     }
 
     private fun applyRecentPlaysFile(data: AppData): AppData {
@@ -374,7 +379,7 @@ class LibraryRepository(
     }
 
     private fun scheduleSyncStatePersist(data: AppData = _data.value) {
-        val snapshot = SyncStateFile(telegram = data.telegram)
+        val snapshot = SyncStateFile(telegram = data.telegram, cloud = data.cloud)
         syncStatePersistJob?.cancel()
         syncStatePersistJob = scope.launch(io) {
             delay(RECENT_PERSIST_DEBOUNCE_MS)
@@ -396,7 +401,7 @@ class LibraryRepository(
                 ensureDirs()
                 val tmp = File(libraryDir, "library.json.tmp")
                 // Stream JSON directly to disk instead of building a huge String + ByteArray
-                // (the library can exceed 100 MB of JSON -> OOM).
+                // (the library can exceed 100 MB of JSON after cloud merges -> OOM).
                 FileOutputStream(tmp).use { stream ->
                     json.encodeToStream(AppData.serializer(), data, stream)
                     stream.flush()
@@ -446,7 +451,7 @@ class LibraryRepository(
     }
 
     private fun writeSyncStateFile(data: AppData) {
-        val snapshot = SyncStateFile(telegram = data.telegram)
+        val snapshot = SyncStateFile(telegram = data.telegram, cloud = data.cloud)
         writeSidecarFile(
             dest = syncStateFile,
             tmpName = "sync_state.json.tmp",
@@ -490,7 +495,7 @@ class LibraryRepository(
             ) {
                 recentChanged = true
             }
-            if (next.telegram !== previous.telegram) {
+            if (next.telegram !== previous.telegram || next.cloud !== previous.cloud) {
                 syncStateChanged = true
             }
             next
@@ -1470,6 +1475,103 @@ class LibraryRepository(
         }
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Muify Cloud archive state
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Atomically updates the cloud archive settings/state through the same debounced persist path
+     * as other library mutations. The token lives only here; tracks and playlists are untouched.
+     */
+    fun updateCloudState(
+        persist: Boolean = false,
+        transform: (CloudArchiveState) -> CloudArchiveState,
+    ) {
+        // Persisted to the small sync-state sidecar; mergeCloudCatalog() still flushes the full
+        // library when tracks actually change.
+        mutate(persist = persist) { data ->
+            val updated = transform(data.cloud)
+            if (updated == data.cloud) data else data.copy(cloud = updated)
+        }
+    }
+
+    /**
+     * Merges a cloud catalog snapshot into the current library atomically (see [CloudMerge]) and
+     * persists immediately. The merge runs against the latest snapshot inside `_data.update`, so
+     * concurrent playback history, playlist edits or folder syncs are never overwritten by a
+     * stale copy. [transformCloud] can update cloud settings/state in the same atomic write.
+     */
+    suspend fun mergeCloudCatalog(
+        catalog: CloudCatalog,
+        transformCloud: ((CloudArchiveState) -> CloudArchiveState)? = null,
+    ): CloudMergeReport = withContext(io) {
+        val mergeNow = clock()
+        var report = CloudMergeReport()
+        var changed = false
+        _data.update { current ->
+            val merged = CloudMerge.merge(current, catalog, mergeNow)
+            report = merged.report
+            val playlistChanged = merged.appData.playlists !== current.playlists
+            val nextCloud = transformCloud?.invoke(merged.appData.cloud)
+            val cloudChanged = nextCloud != null && nextCloud != merged.appData.cloud
+            changed = merged.report.hasChanges || playlistChanged || cloudChanged
+            when {
+                !changed -> current
+                cloudChanged -> merged.appData.copy(cloud = nextCloud)
+                else -> merged.appData
+            }
+        }
+        // A no-op sync (common while polling for requested audio) must not rewrite a large
+        // library.json or throw away derived caches on the UI thread.
+        if (changed) flush()
+        report
+    }
+
+    /**
+     * Attaches audio downloaded from the Muify Cloud archive to an existing track (setting
+     * `source = cloud`, `cloudSource = true` and `cloudAudioAvailable = true`) and persists
+     * immediately. Any previous audio file is left on disk untouched.
+     */
+    /**
+     * Adds cloud-track metadata fetched while paging a playlist, without overwriting existing
+     * local tracks. Returns the current library track for every requested id (existing or new).
+     */
+    fun addMissingCloudTracks(tracks: List<Track>): List<Track> {
+        if (tracks.isEmpty()) return emptyList()
+        val requested = tracks.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        if (requested.isEmpty()) return emptyList()
+        var changed = false
+        val updated = _data.updateAndGet { data ->
+            val missing = requested.filter { data.track(it.id) == null }
+            if (missing.isEmpty()) {
+                data
+            } else {
+                changed = true
+                data.copy(tracks = data.tracks + missing)
+            }
+        }
+        if (changed) schedulePersist()
+        return requested.mapNotNull { updated.track(it.id) }
+    }
+
+    suspend fun attachCloudAudio(trackId: String, audioRel: String, coverRel: String? = null): Track? =
+        withContext(io) {
+            var attached: Track? = null
+            _data.update { data ->
+                val index = data.tracks.indexOfFirst { it.id == trackId }
+                if (index < 0) {
+                    attached = null
+                    data
+                } else {
+                    val updated = CloudMerge.applyCloudAudio(data.tracks[index], audioRel, coverRel)
+                    attached = updated
+                    data.copy(tracks = data.tracks.toMutableList().also { it[index] = updated })
+                }
+            }
+            if (attached != null) flush()
+            attached
+        }
+
     /**
      * Ensures a minimal artist profile exists (for artists opened from catalog search or a
      * discography before any of their tracks are in the library). Does not mark the profile as
@@ -1896,6 +1998,7 @@ class LibraryRepository(
             MuifyIds.TELEGRAM_PLAYLIST,
             MuifyIds.DOWNLOADS_PLAYLIST,
             MuifyIds.RECENT_PLAYS_PLAYLIST,
+            MuifyIds.CLOUD_PLAYLIST,
         )
         val LIKED_GRADIENT = listOf(0xFF1E3264L, 0xFF4527A0L, 0xFF7A4DD8L)
     }

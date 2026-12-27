@@ -50,9 +50,11 @@ object MuifyColors {
     val LocalFilesCoverEnd = Color(0xFF071712)
     val TelegramCoverStart = Color(0xFF11384B)
     val TelegramCoverEnd = Color(0xFF07161F)
-    // Generated cover sleeve for the Recent plays system playlist.
+    // Generated cover sleeves for the Recent plays and Cloud Archive system playlists.
     val RecentPlaysCoverStart = Color(0xFF47263F)
     val RecentPlaysCoverEnd = Color(0xFF190D17)
+    val CloudArchiveCoverStart = Color(0xFF173A5C)
+    val CloudArchiveCoverEnd = Color(0xFF081426)
     val FallbackArtStart = Color(0xFF535353)
     val FallbackArtEnd = Color(0xFF232323)
     val NowPlayingFallback = Color(0xFF191414)

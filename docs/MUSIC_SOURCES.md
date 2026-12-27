@@ -28,6 +28,18 @@ full-length MP3 tracks with provenance, licence and attribution metadata. By def
 permissive items (CC BY, BY-SA, CC0, public domain) are shown; you can opt in to NC/ND material
 for personal use. Licences are uploader-supplied — verify the source page before relying on them.
 
+## Cloud archive (self-hosted, optional)
+
+Muify can connect to a self-hosted Muify Cloud archive server that you operate. Enter its base
+URL and an API token in **Settings → Music sources → Cloud archive** and tap **Connect**.
+
+- The server's artists, albums and tracks are merged into your library; on conflicts the cloud
+  metadata wins, while your own files, playlists, likes and history are never removed.
+- When enabled, download buttons ask your cloud archive for available audio first, and missing
+  tracks try cloud audio before other sources.
+- The server URL and token are stored in app-private storage; the token is sent only to the URL
+  you configure. Nothing connects until you enter them.
+
 ## Torrents (off by default, opt-in)
 
 Torrent support is installed but disabled. Enabling it in **Settings → Music sources** asks for
@@ -59,4 +71,5 @@ used.
 
 Muify does not integrate or automate unlicensed downloader bots, streaming-service rippers, or
 DRM circumvention. Tracks without a legal source stay metadata-only until you supply audio from a
-local file, a direct link, a licensed source, or an opt-in torrent.
+local file, a direct link, a licensed source, an opt-in torrent, or a self-hosted cloud archive
+server you operate.

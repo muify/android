@@ -72,8 +72,9 @@ import kotlinx.coroutines.CancellationException
  * playlists, and artwork-grammar track rows.
  *
  * Large playlists load 100 rows at a time: reaching the bottom requests the next 100 through
- * [MuifyViewModel.loadPlaylistPage] from the local library. Play/Shuffle and row playback still
- * use the whole playlist as their context.
+ * [MuifyViewModel.loadPlaylistPage], which resolves local library tracks first and falls back to
+ * Muify Cloud for missing cloud-linked ids. Play/Shuffle and row playback still use the whole
+ * playlist as their context.
  *
  * Sort mode: the hero pill flips to "Done"; rows drag vertically by their body (no handle
  * icon), are lifted while dragged, and commit through [MuifyViewModel.movePlaylistTrack] on
@@ -284,9 +285,9 @@ fun PlaylistScreen(
         lastPageEmpty,
         hasVisibleRows,
     ) {
-        // If a page resolved no local tracks at all, stop auto-advancing and let the footer
-        // offer an explicit "Load more"; otherwise a missing-heavy playlist could chain through
-        // every remaining page in one go.
+        // If a page resolved no local/cloud tracks at all, stop auto-advancing and let the
+        // footer offer an explicit "Load more"; otherwise a missing-heavy playlist could
+        // chain through every remaining page in one go.
         val stalledOnEmptyPage = lastPageEmpty && loadedThrough > 0 && !hasVisibleRows
         if (shouldLoadMore && !loadingPage && pageError == null && !stalledOnEmptyPage &&
             loadedThrough < totalTrackCount

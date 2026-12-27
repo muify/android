@@ -31,7 +31,7 @@ private const val GLOW_ALPHA = 0.27f
 private const val GLOW_RADIUS = 0.62f
 private const val GLOW_RISE = 0.06f
 
-private enum class SourceMotif { LOCAL_FILES, TELEGRAM, RECENT_PLAYS }
+private enum class SourceMotif { LOCAL_FILES, TELEGRAM, RECENT_PLAYS, CLOUD_ARCHIVE }
 
 /**
  * Cover for the auto-generated "Local Files" playlist. A deep emerald sleeve with a soft green
@@ -99,6 +99,27 @@ fun RecentPlaysPlaylistCover(
     )
 }
 
+/**
+ * Cover for the auto-generated "Cloud Archive" playlist. A deep azure sleeve with the shared green
+ * spotlight and a cloud mark holding a green download arrow (audio pulled from the cloud archive).
+ */
+@Composable
+fun CloudArchivePlaylistCover(
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 4.dp,
+    shape: Shape = RoundedCornerShape(cornerRadius),
+) {
+    SourcePlaylistCover(
+        motif = SourceMotif.CLOUD_ARCHIVE,
+        description = contentDescription,
+        start = MuifyColors.CloudArchiveCoverStart,
+        end = MuifyColors.CloudArchiveCoverEnd,
+        modifier = modifier,
+        shape = shape,
+    )
+}
+
 @Composable
 private fun SourcePlaylistCover(
     motif: SourceMotif,
@@ -148,6 +169,7 @@ private fun SourcePlaylistCover(
                 SourceMotif.LOCAL_FILES -> drawLocalFilesGlyph(origin, unit)
                 SourceMotif.TELEGRAM -> drawTelegramGlyph(origin, unit)
                 SourceMotif.RECENT_PLAYS -> drawRecentPlaysGlyph(origin, unit)
+                SourceMotif.CLOUD_ARCHIVE -> drawCloudArchiveGlyph(origin, unit)
             }
         }
     }
@@ -267,6 +289,61 @@ private fun DrawScope.drawRecentPlaysGlyph(origin: Offset, unit: Float) {
         style = glyphStroke(strokeWidth),
     )
     drawCircle(color = MuifyColors.Green, radius = 5.2f * unit, center = center)
+}
+
+/**
+ * Cloud archive: outlined cloud spanning roughly x 8..90, y 21..78, with a green centre arrow
+ * pointing down into the archive.
+ */
+private fun DrawScope.drawCloudArchiveGlyph(origin: Offset, unit: Float) {
+    fun at(x: Float, y: Float): Offset = Offset(origin.x + x * unit, origin.y + y * unit)
+    val strokeWidth = STROKE_UNITS * unit
+
+    val cloud = Path().apply {
+        val start = at(28f, 78f)
+        moveTo(start.x, start.y)
+        lineTo(at(72f, 78f).x, at(72f, 78f).y)
+        val rightBottom = at(83f, 78f)
+        val rightMid = at(90f, 71f)
+        val rightEdge = at(90f, 61f)
+        cubicTo(rightBottom.x, rightBottom.y, rightMid.x, rightMid.y, rightEdge.x, rightEdge.y)
+        val rightShoulderA = at(90f, 52f)
+        val rightShoulderB = at(84f, 45f)
+        val rightShoulder = at(75f, 44f)
+        cubicTo(rightShoulderA.x, rightShoulderA.y, rightShoulderB.x, rightShoulderB.y, rightShoulder.x, rightShoulder.y)
+        val crownA = at(72f, 30f)
+        val crownB = at(61f, 21f)
+        val crown = at(47f, 21f)
+        cubicTo(crownA.x, crownA.y, crownB.x, crownB.y, crown.x, crown.y)
+        val leftTopA = at(33f, 21f)
+        val leftTopB = at(22f, 30f)
+        val leftShoulder = at(20f, 43f)
+        cubicTo(leftTopA.x, leftTopA.y, leftTopB.x, leftTopB.y, leftShoulder.x, leftShoulder.y)
+        val leftBaseA = at(12f, 45f)
+        val leftBaseB = at(8f, 51f)
+        val leftBase = at(8f, 59f)
+        cubicTo(leftBaseA.x, leftBaseA.y, leftBaseB.x, leftBaseB.y, leftBase.x, leftBase.y)
+        val leftBottomA = at(8f, 69f)
+        val leftBottomB = at(16f, 78f)
+        val leftBottom = at(28f, 78f)
+        cubicTo(leftBottomA.x, leftBottomA.y, leftBottomB.x, leftBottomB.y, leftBottom.x, leftBottom.y)
+        close()
+    }
+    drawPath(path = cloud, color = Color.White, style = glyphStroke(strokeWidth))
+
+    drawLine(
+        color = MuifyColors.Green,
+        start = at(50f, 44f),
+        end = at(50f, 62f),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round,
+    )
+    val chevron = Path().apply {
+        moveTo(at(41f, 54f).x, at(41f, 54f).y)
+        lineTo(at(50f, 63f).x, at(50f, 63f).y)
+        lineTo(at(59f, 54f).x, at(59f, 54f).y)
+    }
+    drawPath(path = chevron, color = MuifyColors.Green, style = glyphStroke(strokeWidth))
 }
 
 private fun glyphStroke(width: Float): Stroke = Stroke(

@@ -4,7 +4,7 @@ A local-first, offline music player for Android. Muify keeps your library on you
 audio you own or legally download, and never asks for an account. No ads, no streaming service
 integration, no telemetry.
 
-Built with Kotlin, Jetpack Compose, and Media3. Version **1.0.0**.
+Built with Kotlin, Jetpack Compose, and Media3. Version **1.0.1**.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="Home" />
@@ -32,6 +32,10 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.0.0**.
   own Telegram bot as a private file inbox.
 - **Legal sources** — search and download Creative Commons / public-domain audio from the
   Internet Archive, with licence and attribution kept on each track.
+- **Self-hosted cloud archive (optional)** — connect your own Muify Cloud archive server in
+  **Settings → Music sources** to merge its artists, albums and tracks into this phone and
+  download its available audio before falling back to other sources. The server URL and API token
+  stay in app-private storage, and nothing connects until you enter them.
 - **Spotify export import (metadata only)** — convert your own Spotify export locally; no Spotify
   account, credentials or audio are involved.
 - **One-tap smart download** — for a missing track, Muify resolves the best direct, Internet
@@ -94,8 +98,8 @@ data is committed to this repository.
 
 Muify has no accounts, analytics, ads, telemetry or developer-operated server. Network access is
 used only for features you invoke (Internet Archive, metadata/catalog providers, lyrics, artwork,
-torrents when enabled, your own Telegram bot, and GitHub Releases for updates). Read the full
-[docs/PRIVACY.md](docs/PRIVACY.md).
+torrents when enabled, your own Telegram bot, your self-hosted cloud archive when configured, and
+GitHub Releases for updates). Read the full [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Project layout
 
@@ -106,6 +110,7 @@ app/src/main/kotlin/com/muify/app/
   source/      InternetArchiveSource
   provider/    Provider SPI, registry, keyless metadata/catalog adapters
   catalog/     remote search, album tracklists, artist profiles
+  cloud/       self-hosted Muify Cloud archive client, sync and merge
   enrich/      metadata + artwork enrichment pipeline
   search/      MuSearch (exact + typo-tolerant) and SmartTrackMatcher
   sync/        SAF folder mirroring (observers, fingerprints, deep verify)

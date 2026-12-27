@@ -46,7 +46,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.cloud.CloudArchiveProgress
 import com.muify.app.enrich.EnrichmentProgress
+import com.muify.app.model.CloudArchiveState
+import com.muify.app.model.CloudStatsSnapshot
 import com.muify.app.provider.ProviderCapability
 import com.muify.app.provider.ProviderDescriptor
 import com.muify.app.provider.ProviderKind
@@ -82,6 +85,9 @@ fun SourcesScreen(
     val telegramProgress by vm.telegramProgress.collectAsStateWithLifecycle()
     val telegramConnecting by vm.telegramConnecting.collectAsStateWithLifecycle()
     val telegramTokenAccepted by vm.telegramTokenAccepted.collectAsStateWithLifecycle()
+    val cloudProgress by vm.cloudProgress.collectAsStateWithLifecycle()
+    val cloudConnecting by vm.cloudConnecting.collectAsStateWithLifecycle()
+    val cloudTokenAccepted by vm.cloudTokenAccepted.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val settings = library.settings
     val activeDownloads = downloads.count { it.isActive }
@@ -107,6 +113,18 @@ fun SourcesScreen(
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                )
+            }
+            item(key = "cloud") {
+                CloudArchiveCard(
+                    state = library.cloud,
+                    progress = cloudProgress,
+                    connecting = cloudConnecting,
+                    tokenAccepted = cloudTokenAccepted,
+                    onSave = { url, token, enabled -> vm.saveCloudConfig(url, token, enabled) },
+                    onToggleEnabled = { enabled -> vm.setCloudEnabled(enabled) },
+                    onSyncNow = { vm.syncCloudArchive() },
+                    onDisconnect = { vm.disconnectCloud() },
                 )
             }
             item(key = "enrichment") {
@@ -1152,6 +1170,404 @@ private fun TelegramLastRunBlock(
         )
     }
 }
+
+@Composable
+private fun CloudArchiveCard(
+    state: CloudArchiveState,
+    progress: CloudArchiveProgress,
+    connecting: Boolean,
+    tokenAccepted: Int,
+    onSave: (url: String, token: String, enabled: Boolean) -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSyncNow: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    var urlInput by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
+    var tokenInput by remember { mutableStateOf("") }
+    // Clear the typed token once the manager has validated and saved it; never read the saved one.
+    LaunchedEffect(tokenAccepted) {
+        if (tokenAccepted > 0) tokenInput = ""
+    }
+    val connected = state.token.isNotBlank()
+    val busy = connecting || progress.running
+    val status = when {
+        connecting -> "CONNECTING"
+        progress.running -> "SYNCING"
+        connected -> "CONNECTED"
+        else -> "NOT CONNECTED"
+    }
+    val statusColor = when {
+        connecting || progress.running -> MuifyColors.Info
+        connected -> MuifyColors.Green
+        else -> MuifyColors.TextSecondary
+    }
+    SourcesCard(
+        title = "Cloud archive",
+        status = status,
+        statusColor = statusColor,
+        description = "Merge your self-hosted Muify Cloud archive into this phone. Cloud artists, albums and tracks are added to your library; when a cloud entry matches a local one, the cloud metadata wins. Your own files, playlists, likes and history are never removed.",
+    ) {
+        Spacer(Modifier.height(8.dp))
+        if (connected) {
+            val host = state.baseUrl.substringAfter("://").ifBlank { state.baseUrl }
+            Text(
+                text = buildString {
+                    append("Connected to $host")
+                    if (state.cloudTracksImported > 0) {
+                        append(" · ${formatCount(state.cloudTracksImported.toLong())} cloud ")
+                        append(if (state.cloudTracksImported == 1) "track" else "tracks")
+                        append(" linked")
+                    }
+                },
+                style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                color = MuifyColors.Green,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        MuifyTextField(
+            value = urlInput,
+            onValueChange = { urlInput = it },
+            placeholder = "Cloud server URL",
+            enabled = !busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+        )
+        Spacer(Modifier.height(8.dp))
+        MuifyTextField(
+            value = tokenInput,
+            onValueChange = { tokenInput = it },
+            placeholder = if (connected) {
+                "Token saved — paste a new token to replace it"
+            } else {
+                "Cloud archive API token"
+            },
+            enabled = !busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onSave(urlInput, tokenInput, state.enabled) }),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = Color.White),
+                    enabled = connected && !busy,
+                    role = Role.Button,
+                    onClick = { onToggleEnabled(!state.enabled) },
+                )
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Use cloud for missing downloads",
+                    style = MuifyType.RowTitle,
+                    color = MuifyColors.TextPrimary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Download buttons request cloud audio with top priority; only the songs, albums and artists you ask for are downloaded to this phone. Missing tracks try Muify Cloud first, then fall back to the legal sources.",
+                    style = MuifyType.Caption,
+                    color = MuifyColors.TextSecondary,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            SettingsSwitch(
+                checked = state.enabled,
+                onCheckedChange = onToggleEnabled,
+                enabled = connected && !busy,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        if (progress.running) {
+            CloudProgressBlock(progress)
+        } else {
+            CloudLastRunBlock(
+                connected = connected,
+                progress = progress,
+                lastSyncAt = state.lastSyncAt,
+                lastSummary = state.lastSummary,
+                lastError = state.lastError,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        CloudStatsBlock(stats = state.lastStats, connected = connected)
+        Spacer(Modifier.height(12.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MuifyPillButton(
+                text = when {
+                    connecting -> "Connecting…"
+                    connected -> "Save"
+                    else -> "Connect"
+                },
+                onClick = { onSave(urlInput, tokenInput, state.enabled) },
+                enabled = !busy,
+            )
+            MuifyTextButton(
+                text = if (progress.running) "Syncing…" else "Sync now",
+                onClick = onSyncNow,
+                enabled = connected && !busy,
+            )
+        }
+        if (connected) {
+            Spacer(Modifier.height(2.dp))
+            MuifyTextButton(
+                text = "Disconnect",
+                onClick = onDisconnect,
+                enabled = !connecting,
+                color = MuifyColors.Error,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "The token is stored only in Muify's private app data (library.json) and sent only to the cloud URL above. Sync merges metadata and never deletes local-only files or playlists.",
+            style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
+            color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
+        )
+    }
+}
+
+@Composable
+private fun CloudProgressBlock(progress: CloudArchiveProgress) {
+    val handled = progress.audioDownloaded + progress.audioFailed
+    // While a cloud audio file is streaming, prefer its byte progress over the per-track count.
+    val byteFraction = if (progress.audioBytesTotal > 0L) {
+        (progress.audioBytesDownloaded.toFloat() / progress.audioBytesTotal.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+    val fraction = byteFraction ?: if (progress.audioTotal > 0) {
+        (handled.toFloat() / progress.audioTotal.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+    Text(
+        text = progress.message.ifBlank { progress.phase.ifBlank { "Syncing cloud archive…" } },
+        style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        color = MuifyColors.TextPrimary,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    if (progress.currentTrack.isNotBlank()) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = progress.currentTrack,
+            style = MuifyType.Caption,
+            color = MuifyColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    if (fraction != null) {
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp)),
+            color = MuifyColors.Green,
+            trackColor = MuifyColors.WhiteOverlay12,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp)),
+            color = MuifyColors.Green,
+            trackColor = MuifyColors.WhiteOverlay12,
+            gapSize = 0.dp,
+        )
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = buildString {
+            append("${progress.artistsFetched} artists · ${progress.albumsFetched} albums · ${progress.tracksFetched} tracks")
+            if (progress.tracksAdded > 0 || progress.tracksUpdated > 0) {
+                append(" · +${progress.tracksAdded} new, ${progress.tracksUpdated} updated")
+            }
+            if (progress.audioTotal > 0) {
+                append(" · audio ${progress.audioDownloaded}/${progress.audioTotal}")
+                if (progress.audioFailed > 0) append(" · ${progress.audioFailed} failed")
+            }
+            if (progress.audioBytesTotal > 0L) {
+                append(" · ${formatBytes(progress.audioBytesDownloaded)} / ${formatBytes(progress.audioBytesTotal)}")
+            }
+        },
+        style = MuifyType.Caption,
+        color = MuifyColors.TextSecondary,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun CloudLastRunBlock(
+    connected: Boolean,
+    progress: CloudArchiveProgress,
+    lastSyncAt: Long,
+    lastSummary: String,
+    lastError: String,
+) {
+    val summary = lastSummary.trim().ifBlank { progress.message.trim() }
+    val relative = relativeTime(lastSyncAt).replaceFirstChar { it.lowercaseChar() }
+    val statusLine = when {
+        summary.isNotEmpty() && relative.isNotBlank() -> "Last sync $relative — $summary"
+        summary.isNotEmpty() -> summary
+        connected -> "Connected — syncs automatically while cloud downloads are enabled, or tap Sync now."
+        else -> "Not connected yet. Enter the cloud server URL and token, then tap Connect."
+    }
+    Text(
+        text = statusLine,
+        style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        color = MuifyColors.TextSecondary,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+    )
+    val errorText = progress.error?.takeIf { it.isNotBlank() } ?: lastError.takeIf { it.isNotBlank() }
+    if (errorText != null) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = errorText,
+            style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
+            color = MuifyColors.Error,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CloudStatsBlock(stats: CloudStatsSnapshot, connected: Boolean) {
+    if (stats.isEmpty) {
+        Text(
+            text = if (connected) {
+                "No archive statistics yet — tap Sync now to load completion and audio statistics."
+            } else {
+                "No archive statistics yet. Connect to see cloud archive completion and audio progress."
+            },
+            style = MuifyType.Caption,
+            color = MuifyColors.TextSecondary,
+        )
+        return
+    }
+    val metadataPercent = stats.metadataPercent.coerceIn(0.0, 100.0)
+    val audioPercent = stats.audioPercent
+    Text(
+        text = ("Archive statistics" + if (!connected) " · last known" else "").uppercase(),
+        style = MuifyType.Overline,
+        color = MuifyColors.TextSecondary,
+    )
+    Spacer(Modifier.height(10.dp))
+    CloudProgressSection(
+        label = "Metadata progress",
+        percent = metadataPercent,
+        detail = "${formatCount(stats.artistsMetadataDone.toLong())} of ${formatCount(stats.artistsTotal.toLong())} artists crawled",
+        color = MuifyColors.Info,
+    )
+    Spacer(Modifier.height(10.dp))
+    CloudProgressSection(
+        label = "Audio progress",
+        percent = audioPercent,
+        detail = "${formatCount(stats.tracksWithAudio.toLong())} of ${formatCount(stats.tracksTotal.toLong())} tracks with audio",
+        color = MuifyColors.Green,
+    )
+    Spacer(Modifier.height(12.dp))
+    CloudStatRow(
+        label = "Artists",
+        value = "${formatCount(stats.artistsTotal.toLong())} · ${formatCount(stats.artistsMetadataDone.toLong())} metadata done",
+    )
+    CloudStatRow(label = "Albums", value = formatCount(stats.albumsTotal.toLong()))
+    CloudStatRow(
+        label = "Tracks",
+        value = "${formatCount(stats.tracksTotal.toLong())} · ${formatCount(stats.tracksWithAudio.toLong())} with audio",
+    )
+    CloudStatRow(
+        label = "Audio queue",
+        value = "${stats.tracksQueued} queued · ${stats.tracksDownloading} downloading · ${stats.tracksNeedsSource} needs source · ${stats.tracksFailed} failed",
+    )
+    CloudStatRow(
+        label = "Cloud storage",
+        value = "${formatBytes(stats.audioBytes)} audio · ${stats.jobsQueued} jobs queued · ${stats.jobsRunning} running · ${stats.jobsFailed} failed",
+    )
+}
+
+@Composable
+private fun CloudProgressSection(
+    label: String,
+    percent: Double,
+    detail: String,
+    color: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MuifyType.BodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            color = MuifyColors.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${cloudPercent(percent)}%",
+            style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
+            color = color,
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    LinearProgressIndicator(
+        progress = { (percent.coerceIn(0.0, 100.0) / 100.0).toFloat() },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(3.dp)),
+        color = color,
+        trackColor = MuifyColors.WhiteOverlay12,
+        gapSize = 0.dp,
+        drawStopIndicator = {},
+    )
+    Spacer(Modifier.height(3.dp))
+    Text(
+        text = detail,
+        style = MuifyType.Caption,
+        color = MuifyColors.TextSecondary,
+    )
+}
+
+@Composable
+private fun CloudStatRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MuifyType.Caption,
+            color = MuifyColors.TextSecondary,
+            modifier = Modifier.width(92.dp),
+        )
+        Text(
+            text = value,
+            style = MuifyType.Caption,
+            color = MuifyColors.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private fun cloudPercent(value: Double): String = value.roundToInt().coerceIn(0, 100).toString()
 
 @Composable
 private fun SourcesCard(

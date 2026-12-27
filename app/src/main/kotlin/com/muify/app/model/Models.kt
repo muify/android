@@ -16,6 +16,8 @@ object SourceKind {
     const val PREVIEW = "preview"
     /** Metadata-only track materialized from an open catalog (Deezer/iTunes/MusicBrainz). */
     const val CATALOG = "catalog"
+    /** Track merged from (or audio downloaded from) the user's Muify Cloud archive server. */
+    const val CLOUD = "cloud"
 }
 
 object MuifyIds {
@@ -24,7 +26,11 @@ object MuifyIds {
     const val TELEGRAM_PLAYLIST = "telegram-files"
     const val DOWNLOADS_PLAYLIST = "recently-downloaded"
     const val RECENT_PLAYS_PLAYLIST = "recent-plays"
+    const val CLOUD_PLAYLIST = "cloud-archive"
 }
+
+/** Cloud server URL stays empty until the user configures their own self-hosted server. */
+const val DEFAULT_CLOUD_BASE_URL = ""
 
 const val UNKNOWN_ARTIST = "Unknown Artist"
 const val UNKNOWN_ALBUM = "Unknown Album"
@@ -93,6 +99,17 @@ data class Track(
     val enrichedAt: Long = 0L,
     val enrichmentSources: List<String> = emptyList(),
     val enrichmentConfidence: Float = 0f,
+    // --- Muify Cloud archive link (all optional, backward-compatible) -------------------------
+    /** Stable cloud track id (`tr-<16 hex>`); null for local-only tracks. */
+    val cloudTrackId: String? = null,
+    val cloudArtistId: String? = null,
+    val cloudAlbumId: String? = null,
+    /** True when the cloud server currently holds legal audio for this track. */
+    val cloudAudioAvailable: Boolean = false,
+    /** Cloud `updatedAt` (epoch ms) applied by the last merge. */
+    val cloudUpdatedAt: Long = 0L,
+    /** True when the playable audio file on this device was downloaded from Muify Cloud. */
+    val cloudSource: Boolean = false,
 ) {
     val artistLine: String
         get() = artists.joinToString(", ") { it.name }.ifBlank { UNKNOWN_ARTIST }
@@ -195,6 +212,9 @@ data class AlbumProfile(
     val sources: List<String> = emptyList(),
     val confidence: Float = 0f,
     val enrichedAt: Long = 0L,
+    /** Muify Cloud album id (`al-<16 hex>`) when merged from the cloud archive. */
+    val cloudAlbumId: String? = null,
+    val cloudUpdatedAt: Long = 0L,
 )
 
 @Serializable
@@ -239,6 +259,9 @@ data class ArtistProfile(
     val sources: List<String> = emptyList(),
     val confidence: Float = 0f,
     val enrichedAt: Long = 0L,
+    /** Muify Cloud artist id (`ar-<16 hex>`) when merged from the cloud archive. */
+    val cloudArtistId: String? = null,
+    val cloudUpdatedAt: Long = 0L,
 )
 
 /** Partial enrichment for one track. Null fields mean "provider had no value". */
@@ -393,6 +416,72 @@ data class TelegramSyncState(
     val lastError: String = "",
 )
 
+/**
+ * Offline copy of the cloud server's `GET /v1/stats` archive/download statistics, persisted so the
+ * Cloud archive card can show completion percentages without a network request.
+ */
+@Serializable
+data class CloudStatsSnapshot(
+    val updatedAt: Long = 0L,
+    val artistsTotal: Int = 0,
+    val artistsMetadataDone: Int = 0,
+    val artistsMetadataPending: Int = 0,
+    val artistsMetadataError: Int = 0,
+    val albumsTotal: Int = 0,
+    val tracksTotal: Int = 0,
+    val tracksWithAudio: Int = 0,
+    val tracksQueued: Int = 0,
+    val tracksDownloading: Int = 0,
+    val tracksFailed: Int = 0,
+    val tracksNeedsSource: Int = 0,
+    val tracksNoAudio: Int = 0,
+    val audioBytes: Long = 0L,
+    val completionPercent: Double = 0.0,
+    val metadataPercent: Double = 0.0,
+    val jobsQueued: Int = 0,
+    val jobsRunning: Int = 0,
+    val jobsDone: Int = 0,
+    val jobsFailed: Int = 0,
+    val jobsNeedsSource: Int = 0,
+) {
+    /** Percentage of archive tracks whose legal audio is available on the cloud server. */
+    val audioPercent: Double
+        get() = if (tracksTotal > 0) (tracksWithAudio.toDouble() / tracksTotal.toDouble() * 100.0).coerceIn(0.0, 100.0) else 0.0
+
+    val isEmpty: Boolean
+        get() = updatedAt == 0L && artistsTotal == 0 && albumsTotal == 0 && tracksTotal == 0
+}
+
+/**
+ * Muify Cloud archive settings and last-run state persisted in library.json. Every field has a
+ * default so libraries written before cloud support still deserialize. [token] stays in
+ * app-private storage and is only ever sent to [baseUrl] as a Bearer token.
+ */
+@Serializable
+data class CloudArchiveState(
+    val baseUrl: String = DEFAULT_CLOUD_BASE_URL,
+    val token: String = "",
+    /**
+     * Use the cloud archive for missing downloads and sync its available audio. Defaults to on:
+     * once a cloud server is configured it is the app's default source. Has no effect until a
+     * token is saved.
+     */
+    val enabled: Boolean = true,
+    val lastSyncAt: Long = 0L,
+    /** Server watermark (updatedAt ms) for incremental manifest pulls; 0 means a full first sync. */
+    val lastCatalogSyncAt: Long = 0L,
+    val lastSummary: String = "",
+    val lastError: String = "",
+    val lastStats: CloudStatsSnapshot = CloudStatsSnapshot(),
+    /** Number of cloud-linked tracks in the local library after the last sync. */
+    val cloudTracksImported: Int = 0,
+    /**
+     * Local track IDs the user explicitly asked to download from the cloud (song/album/artist
+     * download buttons). Only these are fetched to the phone, never the whole archive.
+     */
+    val pendingCloudTrackIds: List<String> = emptyList(),
+)
+
 @Serializable
 data class AppData(
     val version: Int = 1,
@@ -408,6 +497,7 @@ data class AppData(
     val albumIdentityVersion: Int = 0,
     val syncedFolders: List<SyncedFolder> = emptyList(),
     val telegram: TelegramSyncState = TelegramSyncState(),
+    val cloud: CloudArchiveState = CloudArchiveState(),
 ) {
     val likedPlaylist: Playlist?
         get() = playlists.firstOrNull { it.isLiked || it.id == MuifyIds.LIKED_PLAYLIST }
