@@ -1,0 +1,151 @@
+# Muify architecture
+
+Muify is a local-first Android music player built with Kotlin, Jetpack Compose, and Media3.
+It stores metadata in app-private JSON and plays audio that lives on the device. There is no
+account system, no backend required, no analytics, and no streaming service integration.
+
+## Stack
+
+- **Language / UI**: Kotlin 2.4, Jetpack Compose (BOM 2024.09), Material 3, Figtree font.
+- **Playback**: Media3 ExoPlayer + `MediaSessionService` (Media3 1.5.1).
+- **Networking**: OkHttp + kotlinx.serialization; keyless public APIs for catalogs, metadata,
+  lyrics, Internet Archive, and (opt-in) torrent indexes.
+- **BitTorrent**: libtorrent4j 2.1.0-35, packaged but **disabled by default** behind an explicit
+  opt-in in Settings → Music sources.
+- **Persistence**: `filesDir/library/library.json` plus small sidecar files for recent plays,
+  playback queue, and Telegram sync state. No database and no cloud backup.
+- **Build**: Gradle 9.3.1, AGP 9.1.1, compile/target SDK 36, min SDK 26, JDK 17 bytecode.
+
+## Source layout
+
+```text
+app/src/main/kotlin/com/muify/app/
+  MainActivity.kt, MuifyApplication.kt
+  model/          Track, Playlist, AppData, Settings, enrichment profiles
+  data/           LibraryRepository, ImportParser, LocalFileImporter, LocalTrackMatcher,
+                  LyricsRepository, AlbumTracklistMaterializer
+  source/         InternetArchiveSource (search, metadata, MP3 download resolution)
+  provider/       MuProvider SPI, registry, keyless metadata/catalog adapters
+  catalog/        CatalogService/CatalogMerge (remote search, album tracklists, artist profiles)
+  enrich/         MuEnricher and cached artwork pipeline
+  search/         MuSearch (exact + typo-tolerant search) and SmartTrackMatcher
+  sync/           FolderSyncManager/Planner (SAF folder mirroring, fingerprints, deep verify)
+  telegram/       TelegramBotClient + sync manager (official Bot API, user-owned bot)
+  download/       DownloadEngine/Service, LegalSourceResolver, SmartDownloadManager
+  torrent/        TorrentEngine/Service, search aggregators, bencode, matcher (opt-in)
+  playback/       QueueModel, PlaybackEngine/Service, SeamlessAudio, EdgeSilenceTrimmer
+  update/         GitHub Releases update checker, downloader and installer
+  di/             AppContainer (manual dependency graph)
+  ui/             App shell, ViewModel, routes, overlays, theme, components, screens, sheets
+app/src/main/assets/      Starter library JSON, 7 CC-licensed sample tracks, licences
+app/src/main/res/         Fonts, launcher icon, strings, backup rules, FileProvider paths
+app/src/test/             JVM unit tests (queue, import, search, sync, torrent, update, …)
+tools/                    spotify_to_muify.py (stdlib-only, local metadata converter)
+docs/                     This file, sources, Spotify import, updates, privacy, screenshots
+```
+
+## Domain model
+
+- `Track` — local or metadata-only song. `audioPath` null means metadata-only (downloadable or
+  attachable later); `source` records where it came from (`sample`, `archive`, `import`, `direct`,
+  `torrent`, `folder`, `spotify`, `telegram`, `preview`, `catalog`).
+- `Playlist` — system playlists (`liked-songs`, `local-files`, `telegram-files`,
+  `recently-downloaded`, `recent-plays`) and user playlists. Track order is `trackIds`.
+- `AppData` — immutable snapshot of tracks, playlists, settings, enrichment profiles, synced
+  folders, and Telegram state. `AppDataDerivedCache` reuses derived album/artist/track indexes
+  across copies that do not change those collections.
+- `Settings` — Wi-Fi-only downloads, download quality, gapless flag, license filter, auto-enrich,
+  `torrentsEnabled` (default `false`), and `lastOpenedAt`.
+- `AlbumIdentity` — canonical album id from normalized album title + primary artist, shared by
+  Spotify imports, local imports, catalog materialization and folder sync. A one-time migration
+  collapses legacy ids.
+
+`LibraryRepository` is the single writer. Mutations go through `Mutate` helpers that update the
+`StateFlow`, debounce persistence, and keep the recent-plays / Telegram sync sidecars in lockstep.
+The starter library is seeded from `assets/sample_library.json` on first launch.
+
+## Playback
+
+- `PlaybackEngine` binds a `MediaController` to `PlaybackService`; `QueueModel` is pure Kotlin and
+  owns queue order, manual queue block, shuffle history, and repeat modes.
+- `SeamlessAudio` / `SeamlessAudioProcessorChain` normalize every track to 48 kHz stereo 16-bit PCM
+  and keep one `AudioTrack` alive across track changes. `EdgeSilenceTrimmer` removes near-silent
+  leading edges and trims the tail in playback only (files are never edited).
+- `PlaybackPosition` is a separate flow updated only while playing/buffering; paused and
+  background sessions wake no ticker. Position checkpoints every 30 s and on pause, seek, track
+  change and background.
+- Notification / lock-screen controls come from the Media3 session; artwork prefers local covers.
+
+## Library, imports and sync
+
+- **Local files**: SAF picker → tag/duration/embedded-art read → copied into app storage.
+- **Phone folders**: `FolderSyncManager` mirrors chosen SAF trees. It uses ContentObservers, a
+  sparse foreground poll, a metadata fingerprint fast-path and a manual SHA-256 deep verify.
+- **Spotify export**: metadata only (playlists, liked songs, tracks, albums). No audio and no
+  network requests. `tools/spotify_to_muify.py` converts exports locally into a
+  `muify-import-v1` bundle.
+- **Internet Archive**: keyless search over netlabels/CC audio; downloads full-length MP3s with
+  provenance and licence/attribution metadata.
+- **Direct HTTPS links**: user-attested rights, public-host validation (private/loopback/link-local
+  addresses rejected), resumable download, foreground notification.
+- **Telegram bot inbox**: user's own `@BotFather` bot token (app-private storage). Polls official
+  Bot API for audio posted after the bot joined; optional self-hosted Bot API URL for files >20 MB.
+- **Catalog search & enrichment**: keyless MusicBrainz, Wikipedia, Deezer and iTunes metadata,
+  LRCLIB lyrics, Cover Art Archive artwork. Missing album tracks become metadata-only rows.
+
+## Downloads and smart matching
+
+`SmartDownloadManager` resolves one-tap downloads. It checks a known direct URL, explicitly
+licensed Internet Archive matches, and — **only when the user enabled torrents** — public torrent
+indexes, ranks candidates with `SmartCandidateRanker`/`SmartTorrentMatcher` and falls through on
+failure. Torrent search aggregates Torrents-CSV, BT4G, Knaben and The Pirate Bay; only audio files
+are selected and imported. Manual tools (licensed-source finder, Internet Archive search, direct
+link, file import, torrent sheet) live in the track's ⋮ menu.
+
+HTTP downloads are resumable with Range and live in an in-process queue. Torrent tasks persist
+across restarts and restore paused. Bulk pause/resume/stop coordinate both engines.
+
+## Music sources and legal policy
+
+- Audio comes from the user's own files, Internet Archive items with CC/PD licences, direct links
+  the user has rights to, an optional user-owned Telegram bot inbox, or opt-in torrents.
+- No unlicensed downloader-bot automation, no DRM circumvention, no streaming-service rippers.
+- Torrents and their public indexes are off by default. Enabling requires an explicit confirmation
+  in Settings → Music sources and can be turned off at any time.
+
+## Updates
+
+`UpdateManager` checks the public GitHub Releases API for `muify/android`, compares the release
+tag with `BuildConfig.VERSION_NAME` using semantic-version rules, selects the APK asset, downloads
+it to `filesDir/updates/`, and hands it to Android's package installer through a `FileProvider`.
+Automatic checks run at most once per 24 hours; Settings → Software updates also has a manual
+check, release notes, download progress and an Install button. No GitHub credentials are used.
+See [UPDATES.md](UPDATES.md).
+
+## UI architecture
+
+- `MuifyApp` hosts the Compose `NavHost`, bottom bar, mini player, sheets and dialogs.
+- `MuifyViewModel` exposes repository/engine state and user actions; screens collect state with
+  `collectAsStateWithLifecycle`.
+- `OverlayController` holds app-wide modal state (menus, sheets, confirmation dialogs).
+- Design tokens live in `ui/theme/Theme.kt` (`MuifyColors`, `MuifyType`, spacing, radii) and are
+  shared by every screen. All touch targets are at least 48 dp.
+
+## Privacy and storage
+
+- No accounts, ads, analytics, telemetry, crash reporting or developer-operated servers.
+- Library, tokens and downloads live in app-private storage and are excluded from Android cloud
+  backup (`backup_rules.xml`, `data_extraction_rules.xml`).
+- Network requests occur only for the features the user invokes: Internet Archive, metadata and
+  catalog providers, lyrics, artwork, torrent indexes/peers (opt-in), Telegram Bot API (when
+  configured), and GitHub Releases (update check).
+
+## Known limitations
+
+- Android only in this repository; a Linux client is planned separately.
+- Internet Archive is not a mainstream catalog; licences are uploader-supplied.
+- HTTP download queue state is in memory; partial `.part` files are reused on re-enqueue.
+- Torrent archives inside RAR/7z are not extracted; audio files only.
+- Lyrics require network on first view; offline LRC sidecars are not supported yet.
+- Complete tracklists and remote search need network access to the keyless providers.
+- Normalize-volume is not implemented as an audio processor.

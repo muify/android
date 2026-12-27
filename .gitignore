@@ -1,0 +1,28 @@
+# Private Spotify exports and generated local fixtures (never commit)
+spotify_backup/
+fixtures/local/
+app/src/debug/assets/
+
+# Build outputs and local tooling state
+build/
+app/build/
+.gradle/
+.kotlin/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+
+# Release signing material (never commit)
+*.keystore
+*.jks
+keystore.properties
+signing.properties
+.env
+.env.*
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/

@@ -1,0 +1,172 @@
+{
+  "format": "muify-import-v1",
+  "name": "Muify Starter Mix",
+  "tracks": [
+    {
+      "id": "sample-kai-engel-seeker",
+      "title": "Seeker",
+      "artists": ["Kai Engel"],
+      "album": "The Run",
+      "albumId": "sample-album-the-run",
+      "durationMs": 276872,
+      "trackNumber": 1,
+      "year": 2017,
+      "genre": "Ambient",
+      "license": "CC BY 3.0",
+      "attribution": "Kai Engel — \"The Run\" (2017), CC BY 3.0. Source: https://archive.org/details/KaiEngelTheRun. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/KaiEngelTheRun",
+      "audioAsset": "samples/audio/kai_engel_seeker.mp3",
+      "coverAsset": "samples/covers/the_run.jpg"
+    },
+    {
+      "id": "sample-kai-engel-harbor",
+      "title": "Harbor",
+      "artists": ["Kai Engel"],
+      "album": "The Run",
+      "albumId": "sample-album-the-run",
+      "durationMs": 240039,
+      "trackNumber": 3,
+      "year": 2017,
+      "genre": "Ambient",
+      "license": "CC BY 3.0",
+      "attribution": "Kai Engel — \"The Run\" (2017), CC BY 3.0. Source: https://archive.org/details/KaiEngelTheRun. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/KaiEngelTheRun",
+      "audioAsset": "samples/audio/kai_engel_harbor.mp3",
+      "coverAsset": "samples/covers/the_run.jpg"
+    },
+    {
+      "id": "sample-kai-engel-imminence",
+      "title": "Imminence",
+      "artists": ["Kai Engel"],
+      "album": "The Run",
+      "albumId": "sample-album-the-run",
+      "durationMs": 160209,
+      "trackNumber": 4,
+      "year": 2017,
+      "genre": "Ambient",
+      "license": "CC BY 3.0",
+      "attribution": "Kai Engel — \"The Run\" (2017), CC BY 3.0. Source: https://archive.org/details/KaiEngelTheRun. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/KaiEngelTheRun",
+      "audioAsset": "samples/audio/kai_engel_imminence.mp3",
+      "coverAsset": "samples/covers/the_run.jpg"
+    },
+    {
+      "id": "sample-kai-engel-scenery",
+      "title": "Scenery",
+      "artists": ["Kai Engel"],
+      "album": "The Run",
+      "albumId": "sample-album-the-run",
+      "durationMs": 168829,
+      "trackNumber": 6,
+      "year": 2017,
+      "genre": "Ambient",
+      "license": "CC BY 3.0",
+      "attribution": "Kai Engel — \"The Run\" (2017), CC BY 3.0. Source: https://archive.org/details/KaiEngelTheRun. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/KaiEngelTheRun",
+      "audioAsset": "samples/audio/kai_engel_scenery.mp3",
+      "coverAsset": "samples/covers/the_run.jpg"
+    },
+    {
+      "id": "sample-jason-shaw-lazy-day",
+      "title": "Lazy Day",
+      "artists": ["Jason Shaw"],
+      "album": "Audionautix: Acoustic",
+      "albumId": "sample-album-audionautix-acoustic",
+      "durationMs": 133904,
+      "trackNumber": 2,
+      "year": 2011,
+      "genre": "Acoustic",
+      "license": "CC BY 3.0 US",
+      "attribution": "Jason Shaw (Audionautix) — \"Audionautix: Acoustic\" (2011), CC BY 3.0 US. Source: https://archive.org/details/Audionautix_Acoustic-9870. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/Audionautix_Acoustic-9870",
+      "audioAsset": "samples/audio/jason_shaw_lazy_day.mp3",
+      "coverAsset": "samples/covers/audionautix_acoustic.jpg"
+    },
+    {
+      "id": "sample-jason-shaw-mountain-sun",
+      "title": "Mountain Sun",
+      "artists": ["Jason Shaw"],
+      "album": "Audionautix: Acoustic",
+      "albumId": "sample-album-audionautix-acoustic",
+      "durationMs": 153182,
+      "trackNumber": 3,
+      "year": 2011,
+      "genre": "Acoustic",
+      "license": "CC BY 3.0 US",
+      "attribution": "Jason Shaw (Audionautix) — \"Audionautix: Acoustic\" (2011), CC BY 3.0 US. Source: https://archive.org/details/Audionautix_Acoustic-9870. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/Audionautix_Acoustic-9870",
+      "audioAsset": "samples/audio/jason_shaw_mountain_sun.mp3",
+      "coverAsset": "samples/covers/audionautix_acoustic.jpg"
+    },
+    {
+      "id": "sample-jason-shaw-one-fine-day",
+      "title": "One Fine Day",
+      "artists": ["Jason Shaw"],
+      "album": "Audionautix: Acoustic",
+      "albumId": "sample-album-audionautix-acoustic",
+      "durationMs": 103340,
+      "trackNumber": 1,
+      "year": 2011,
+      "genre": "Acoustic",
+      "license": "CC BY 3.0 US",
+      "attribution": "Jason Shaw (Audionautix) — \"Audionautix: Acoustic\" (2011), CC BY 3.0 US. Source: https://archive.org/details/Audionautix_Acoustic-9870. Re-encoded to 128 kbps MP3 for Muify.",
+      "sourceUrl": "https://archive.org/details/Audionautix_Acoustic-9870",
+      "audioAsset": "samples/audio/jason_shaw_one_fine_day.mp3",
+      "coverAsset": "samples/covers/audionautix_acoustic.jpg"
+    }
+  ],
+  "playlists": [
+    {
+      "id": "sample-focus-flow",
+      "name": "Open Road",
+      "description": "Calm instrumentals for deep work. Released under Creative Commons.",
+      "pinned": true,
+      "trackIds": [
+        "sample-kai-engel-seeker",
+        "sample-kai-engel-harbor",
+        "sample-kai-engel-imminence",
+        "sample-kai-engel-scenery"
+      ]
+    },
+    {
+      "id": "sample-acoustic-mornings",
+      "name": "Acoustic Daylight",
+      "description": "Warm acoustic guitar for slow starts.",
+      "pinned": true,
+      "trackIds": [
+        "sample-jason-shaw-lazy-day",
+        "sample-jason-shaw-mountain-sun",
+        "sample-jason-shaw-one-fine-day"
+      ]
+    },
+    {
+      "id": "sample-late-night-drive",
+      "name": "Night Drive",
+      "description": "Cinematic post-rock and ambient textures after dark.",
+      "pinned": false,
+      "trackIds": [
+        "sample-kai-engel-harbor",
+        "sample-jason-shaw-mountain-sun",
+        "sample-kai-engel-imminence",
+        "sample-kai-engel-seeker",
+        "sample-jason-shaw-lazy-day"
+      ]
+    },
+    {
+      "id": "sample-sunday-slowdown",
+      "name": "Slow Sunday",
+      "description": "Easy listening for a lazy afternoon.",
+      "pinned": false,
+      "trackIds": [
+        "sample-jason-shaw-one-fine-day",
+        "sample-jason-shaw-lazy-day",
+        "sample-kai-engel-scenery"
+      ]
+    }
+  ],
+  "liked": [
+    "sample-kai-engel-harbor",
+    "sample-jason-shaw-lazy-day",
+    "sample-kai-engel-scenery"
+  ]
+}
