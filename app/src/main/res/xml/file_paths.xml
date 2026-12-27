@@ -2,4 +2,7 @@
 <paths>
     <!-- Downloaded update APKs live in filesDir/updates and are shared read-only with the installer. -->
     <files-path name="updates" path="updates/" />
+    <!-- Opt-in debug logs (external app storage when available, private filesDir fallback). -->
+    <external-files-path name="debug_logs_external" path="debug-logs/" />
+    <files-path name="debug_logs_internal" path="debug-logs/" />
 </paths>

@@ -8,6 +8,10 @@ live only in the app's private storage on your device.
 - No account, sign-in, ads, analytics, telemetry, crash reporting, or usage tracking.
 - No developer-operated server. Muify does not upload your library or listening history anywhere.
 - No automatic cloud backup: Android cloud backup and device-transfer rules exclude all app data.
+- Debug logging is off by default. If you enable **Settings → Diagnostics → Debug logging**, crash
+  stacks and playback/cloud-sync events are saved locally under
+  `Android/data/com.muify.app/files/debug-logs/`; they are never uploaded automatically and are
+  only shared when you tap **Share debug log**.
 
 ## When Muify uses the network
 

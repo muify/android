@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muify.app.data.LibraryRepository
+import com.muify.app.debug.Diagnostics
 import com.muify.app.model.RepeatMode
 import com.muify.app.model.Track
 import kotlinx.coroutines.CoroutineDispatcher
@@ -177,6 +178,11 @@ class PlaybackEngine(
             shuffler = shuffler,
         )
         _error.value = null
+        Diagnostics.log(
+            "playback",
+            "playContext name=$contextName id=$contextId shuffle=$shuffle randomStart=$randomStart " +
+                "queue=${snapshot.entries.size} start=$start ${Diagnostics.memorySummary()}",
+        )
         applyFullQueue(playWhenReady = true, positionMs = 0L)
         return true
     }
@@ -432,6 +438,11 @@ class PlaybackEngine(
     fun setAppForeground(foreground: Boolean) {
         if (appForeground == foreground) return
         appForeground = foreground
+        Diagnostics.log(
+            "playback",
+            "app foreground=$foreground queue=${snapshot.entries.size} current=${snapshot.currentUid.orEmpty()} " +
+                Diagnostics.memorySummary(),
+        )
         if (foreground) {
             controller?.let { c ->
                 publish()
@@ -605,6 +616,12 @@ class PlaybackEngine(
                     publishPosition(c)
                     if (c.isPlaying && SystemClock.elapsedRealtime() - lastPersistAt >= POSITION_PERSIST_MS) {
                         persist()
+                        val track = snapshot.currentEntry?.let { trackFor(it) }
+                        Diagnostics.log(
+                            "playback",
+                            "heartbeat track=${track?.id.orEmpty()} pos=${c.currentPosition} dur=${c.duration} " +
+                                "queue=${snapshot.entries.size} ${Diagnostics.memorySummary()}",
+                        )
                     }
                 }
             } finally {
@@ -678,11 +695,16 @@ class PlaybackEngine(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            Diagnostics.log(
+                "playback",
+                "isPlaying=$isPlaying track=${snapshot.currentEntry?.trackId.orEmpty()} position=${snapshot.positionMs}",
+            )
             publish()
             persist()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            Diagnostics.log("playback", "state=$playbackState track=${snapshot.currentEntry?.trackId.orEmpty()}")
             publish()
             if (playbackState == Player.STATE_ENDED) persist()
         }
@@ -693,6 +715,11 @@ class PlaybackEngine(
                 snapshot = snapshot.copy(currentUid = uid, positionMs = 0L)
                 persist()
             }
+            Diagnostics.log(
+                "playback",
+                "track transition reason=$reason uid=${uid.orEmpty()} track=${snapshot.currentEntry?.trackId.orEmpty()} " +
+                    "queue=${snapshot.entries.size} ${Diagnostics.memorySummary()}",
+            )
             publish()
         }
 
@@ -704,6 +731,7 @@ class PlaybackEngine(
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 snapshot = snapshot.copy(positionMs = newPosition.positionMs.coerceAtLeast(0L))
                 persist()
+                Diagnostics.log("playback", "seek position=${newPosition.positionMs}")
             }
             publish()
         }
@@ -713,6 +741,7 @@ class PlaybackEngine(
                 snapshot = snapshot.copy(repeatMode = repeatMode)
                 persist()
             }
+            Diagnostics.log("playback", "repeatMode=$repeatMode")
             publish()
         }
 
@@ -722,6 +751,7 @@ class PlaybackEngine(
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Playback error", error)
+            Diagnostics.logThrowable("playback", error, "player error track=${snapshot.currentEntry?.trackId.orEmpty()}")
             _error.value = "Couldn't play this track. The file may be missing or damaged."
             publish()
         }

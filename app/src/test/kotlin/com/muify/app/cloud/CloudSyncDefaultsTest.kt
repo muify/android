@@ -24,4 +24,11 @@ class CloudSyncDefaultsTest {
         assertFalse(settings.torrentsEnabled)
         assertTrue(settings.copy(torrentsEnabled = true).torrentsEnabled)
     }
+
+    @Test
+    fun `debug logging is off by default`() {
+        val settings = Settings()
+        assertFalse(settings.debugLoggingEnabled)
+        assertTrue(settings.copy(debugLoggingEnabled = true).debugLoggingEnabled)
+    }
 }

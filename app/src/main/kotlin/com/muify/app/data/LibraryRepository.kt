@@ -7,6 +7,7 @@ import com.muify.app.BuildConfig
 import com.muify.app.cloud.CloudCatalog
 import com.muify.app.cloud.CloudMerge
 import com.muify.app.cloud.CloudMergeReport
+import com.muify.app.debug.Diagnostics
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.AlbumIdentityMigration
 import com.muify.app.model.AlbumProfile
@@ -171,6 +172,7 @@ class LibraryRepository(
             val migrated = AlbumIdentityMigration.migrate(withRecent)
             if (migrated !== withRecent) changed = true
             _data.value = migrated
+            Diagnostics.setEnabled(migrated.settings.debugLoggingEnabled)
             if (!_data.value.seeded) {
                 seedStarterLibrary()
                 changed = true
@@ -1480,7 +1482,13 @@ class LibraryRepository(
     }
 
     fun updateSettings(transform: (Settings) -> Settings) {
-        mutate { data -> data.copy(settings = transform(data.settings)) }
+        mutate { data ->
+            val nextSettings = transform(data.settings)
+            if (nextSettings.debugLoggingEnabled != data.settings.debugLoggingEnabled) {
+                Diagnostics.setEnabled(nextSettings.debugLoggingEnabled)
+            }
+            data.copy(settings = nextSettings)
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

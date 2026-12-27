@@ -1,5 +1,6 @@
 package com.muify.app.ui.screens.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -71,6 +75,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muify.app.BuildConfig
+import com.muify.app.debug.Diagnostics
 import com.muify.app.enrich.EnrichmentProgress
 import com.muify.app.model.DownloadStatus
 import com.muify.app.ui.LocalOverlays
@@ -131,6 +136,7 @@ fun SettingsScreen(
     val update by vm.updateState.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     val settings = library.settings
 
     var summary by remember { mutableStateOf<StorageSummary?>(null) }
@@ -381,6 +387,46 @@ fun SettingsScreen(
                         title = "Open-source licences",
                         onClick = { showOssDialog = true },
                     )
+                }
+            }
+
+            // ----- Diagnostics ------------------------------------------------------------
+            item(key = "label-diagnostics") { SettingsSectionLabel("Diagnostics") }
+            item(key = "group-diagnostics") {
+                SettingsGroupCard {
+                    SettingsRow(
+                        icon = Icons.Rounded.BugReport,
+                        title = "Debug logging",
+                        subtitle = if (settings.debugLoggingEnabled) {
+                            "On — records crash, playback and cloud sync events on this device. No background polling; share the log when needed."
+                        } else {
+                            "Off — turn on to save local crash, playback and cloud sync logs for troubleshooting. Low battery impact."
+                        },
+                        trailing = {
+                            SettingsSwitch(
+                                checked = settings.debugLoggingEnabled,
+                                onCheckedChange = { value ->
+                                    vm.updateSettings { it.copy(debugLoggingEnabled = value) }
+                                },
+                            )
+                        },
+                        onClick = {
+                            vm.updateSettings { it.copy(debugLoggingEnabled = !it.debugLoggingEnabled) }
+                        },
+                    )
+                    if (settings.debugLoggingEnabled) {
+                        SettingsGroupDivider()
+                        SettingsRow(
+                            icon = Icons.Rounded.Share,
+                            title = "Share debug log",
+                            subtitle = "Exports muify-debug.log and the last crash report. Also at Android/data/com.muify.app/files/debug-logs/",
+                            onClick = {
+                                if (!Diagnostics.shareLog(context)) {
+                                    Toast.makeText(context, "Couldn't share the debug log", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                    }
                 }
             }
 

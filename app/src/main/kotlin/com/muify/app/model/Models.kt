@@ -162,6 +162,8 @@ data class Settings(
      */
     val torrentsEnabled: Boolean = false,
     val lastOpenedAt: Long = 0L,
+    /** Opt-in on-device diagnostics logging (crashes, playback and cloud-sync events). */
+    val debugLoggingEnabled: Boolean = false,
 )
 
 // ------------------------------------------------------------------------------------------------

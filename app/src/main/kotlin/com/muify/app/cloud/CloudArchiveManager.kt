@@ -1,6 +1,7 @@
 package com.muify.app.cloud
 
 import com.muify.app.data.LocalImportSource
+import com.muify.app.debug.Diagnostics
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.CloudArchiveState
 import com.muify.app.model.SourceKind
@@ -330,6 +331,7 @@ class CloudArchiveManager(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                Diagnostics.logThrowable("cloud-sync", error, "sync failed trigger=$trigger")
                 finalProgress = failSync(myGeneration, token, safeErrorMessage(error))
             } finally {
                 val progress = finalProgress ?: CloudArchiveProgress(running = false)
@@ -647,6 +649,11 @@ class CloudArchiveManager(
         }
 
         val since = repository.data.value.cloud.lastCatalogSyncAt.coerceAtLeast(0L)
+        Diagnostics.log(
+            "cloud-sync",
+            "manifest start trigger=$trigger since=$since statsTracks=${snapshot.tracksTotal} " +
+                "statsWithAudio=${snapshot.tracksWithAudio} ${Diagnostics.memorySummary()}",
+        )
         var latestServerTime = 0L
         val onServerTime: (Long) -> Unit = { value ->
             if (value > latestServerTime) latestServerTime = value
@@ -781,6 +788,11 @@ class CloudArchiveManager(
                 artist.id in referencedArtistIds ||
                 CloudMerge.artistKey(artist.name) in localArtistKeys
         }
+        Diagnostics.log(
+            "cloud-sync",
+            "manifest fetched artists=${allArtists.size} albums=${allAlbums.size} " +
+                "tracksMerged=${tracks.size} albumsMerged=${albums.size} latestServerTime=$latestServerTime",
+        )
 
         currentCoroutineContext().ensureActive()
         if (!isCurrent(myGeneration, token)) throw CancellationException("Cloud connection changed")
@@ -797,6 +809,12 @@ class CloudArchiveManager(
             )
         }
         val report = repository.mergeCloudCatalog(CloudCatalog(artists, albums, tracks))
+        Diagnostics.log(
+            "cloud-sync",
+            "merged tracksAdded=${report.tracksAdded} tracksUpdated=${report.tracksUpdated} " +
+                "artistsAdded=${report.artistsAdded} artistsUpdated=${report.artistsUpdated} " +
+                "albumsAdded=${report.albumsAdded} albumsUpdated=${report.albumsUpdated} linked=${report.cloudTracksLinked}",
+        )
         updateProgress(myGeneration) {
             it.copy(
                 running = true,
@@ -917,6 +935,7 @@ class CloudArchiveManager(
         currentCoroutineContext().ensureActive()
         if (!isCurrent(myGeneration, token)) throw CancellationException("Cloud connection changed")
         val audioSkipped = !audioEnabled && requestedIds.isNotEmpty()
+        Diagnostics.log("cloud-sync", "audio total=$audioTotal downloaded=$audioDownloaded failed=$audioFailed")
         val summary = buildSummary(report, audioTotal, audioDownloaded, audioFailed, audioSkipped, missingCloudAudio.size)
         val lastError = summarizeErrors(audioErrors)
         val finishedAt = now()
@@ -925,6 +944,7 @@ class CloudArchiveManager(
         val remainingPending = (stateNow.pendingCloudTrackIds + downloadedTrackIds)
             .filter { it in libraryIds && it !in playableNow && it !in downloadedTrackIds }
             .distinct()
+        var savedWatermark = repository.data.value.cloud.lastCatalogSyncAt
         withContext(io) {
             repository.updateCloudState { current ->
                 if (generation.get() != myGeneration || current.token != token) return@updateCloudState current
@@ -933,6 +953,7 @@ class CloudArchiveManager(
                 } else {
                     current.lastCatalogSyncAt
                 }
+                savedWatermark = nextCatalogSync
                 current.copy(
                     lastSyncAt = finishedAt,
                     lastCatalogSyncAt = nextCatalogSync,
@@ -946,6 +967,10 @@ class CloudArchiveManager(
             // write, so a process kill right after sync cannot restart the next sync from 0.
             repository.flushSyncState()
         }
+        Diagnostics.log(
+            "cloud-sync",
+            "done watermark=$savedWatermark lastSyncAt=$finishedAt summary=$summary error=$lastError",
+        )
         val announce = trigger == "manual" || trigger == "connect" ||
             report.tracksAdded > 0 || report.tracksUpdated > 0 || audioDownloaded > 0 || audioFailed > 0
         if (announce && generation.get() == myGeneration) {
@@ -1058,6 +1083,10 @@ class CloudArchiveManager(
 
     private suspend fun failSync(myGeneration: Long, token: String, message: String): CloudArchiveProgress {
         if (isCurrent(myGeneration, token)) {
+            Diagnostics.log(
+                "cloud-sync",
+                "failed message=$message keepingWatermark=${repository.data.value.cloud.lastCatalogSyncAt}",
+            )
             try {
                 withContext(io) {
                     repository.updateCloudState { current ->
