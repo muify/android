@@ -59,9 +59,10 @@ fun resolveTrackCloudUiState(
 enum class TrackActivationAction { PLAY, QUEUE_CLOUD, NONE }
 
 /**
- * Tap rule shared by every track list: local files and cloud-ready tracks play in context,
- * cloud-linked tracks whose audio is missing are queued in the cloud archive, and everything
- * else is unavailable. Tapping never downloads audio to the device.
+ * Tap rule shared by every track list: local files and cloud-ready tracks play in context;
+ * any missing track is queued in the cloud archive when cloud is configured (including unlinked
+ * catalog tracks, which the server matches/creates from metadata). Tapping never downloads audio
+ * to the device.
  */
 fun resolveTrackActivation(
     hasLocalFile: Boolean,
@@ -71,7 +72,7 @@ fun resolveTrackActivation(
     if (hasLocalFile || CloudPlayback.streamUrl(track, cloud) != null) {
         return TrackActivationAction.PLAY
     }
-    if (cloud.enabled && cloud.token.isNotBlank() && !track.cloudTrackId.isNullOrBlank()) {
+    if (cloud.enabled && cloud.token.isNotBlank()) {
         return TrackActivationAction.QUEUE_CLOUD
     }
     return TrackActivationAction.NONE
@@ -86,44 +87,53 @@ data class CloudOfflineDownloadGroup(
 )
 
 /**
- * Groups explicit download targets for the cloud archive API: a single track stays `track`,
+ * Groups explicit download targets for the cloud archive API: a single linked track stays `track`,
  * a full album stays `album`, tracks sharing one primary artist become `artist`, and anything
- * mixed uses `track` requests. Non-cloud-linked tracks and duplicate ids are ignored.
+ * mixed uses `track` requests. Unlinked tracks always stay in their own `track` group (even when
+ * they share an album) so each response's cloud id can be linked back to the local track.
  */
 fun planCloudOfflineDownloads(tracks: List<Track>): List<CloudOfflineDownloadGroup> {
-    val linked = tracks
-        .filter { !it.cloudTrackId.isNullOrBlank() }
-        .distinctBy { it.id }
-    if (linked.isEmpty()) return emptyList()
-    if (linked.size == 1) return listOf(CloudOfflineDownloadGroup(kind = "track", tracks = linked))
-    val albumIds = linked
-        .mapNotNull { it.albumId?.takeIf { id -> id.isNotBlank() } }
-        .distinct()
-    if (albumIds.size == 1 && linked.all { it.albumId == albumIds.first() }) {
-        val first = linked.first()
-        return listOf(
-            CloudOfflineDownloadGroup(
-                kind = "album",
-                tracks = linked,
-                artistName = first.artists.firstOrNull()?.name.orEmpty(),
-                albumTitle = first.albumTitle,
-            ),
-        )
+    val distinct = tracks.distinctBy { it.id }
+    if (distinct.isEmpty()) return emptyList()
+    val linked = distinct.filter { !it.cloudTrackId.isNullOrBlank() }
+    val unlinked = distinct.filter { it.cloudTrackId.isNullOrBlank() }
+    val groups = ArrayList<CloudOfflineDownloadGroup>(2)
+    if (linked.isNotEmpty()) {
+        groups += if (linked.size == 1) {
+            CloudOfflineDownloadGroup(kind = "track", tracks = linked)
+        } else {
+            val albumIds = linked
+                .mapNotNull { it.albumId?.takeIf { id -> id.isNotBlank() } }
+                .distinct()
+            if (albumIds.size == 1 && linked.all { it.albumId == albumIds.first() }) {
+                val first = linked.first()
+                CloudOfflineDownloadGroup(
+                    kind = "album",
+                    tracks = linked,
+                    artistName = first.artists.firstOrNull()?.name.orEmpty(),
+                    albumTitle = first.albumTitle,
+                )
+            } else {
+                val artistNames = linked
+                    .map { it.artists.firstOrNull()?.name.orEmpty().trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (artistNames.size == 1) {
+                    CloudOfflineDownloadGroup(
+                        kind = "artist",
+                        tracks = linked,
+                        artistName = artistNames.first(),
+                    )
+                } else {
+                    CloudOfflineDownloadGroup(kind = "track", tracks = linked)
+                }
+            }
+        }
     }
-    val artistNames = linked
-        .map { it.artists.firstOrNull()?.name.orEmpty().trim() }
-        .filter { it.isNotBlank() }
-        .distinct()
-    if (artistNames.size == 1) {
-        return listOf(
-            CloudOfflineDownloadGroup(
-                kind = "artist",
-                tracks = linked,
-                artistName = artistNames.first(),
-            ),
-        )
+    if (unlinked.isNotEmpty()) {
+        groups += CloudOfflineDownloadGroup(kind = "track", tracks = unlinked)
     }
-    return listOf(CloudOfflineDownloadGroup(kind = "track", tracks = linked))
+    return groups
 }
 
 /** Routing of explicit Download targets between the cloud archive and the smart downloader. */
@@ -133,10 +143,10 @@ data class ExplicitOfflineDownloadPlan(
 )
 
 /**
- * Plans explicit Download targets: cloud-linked missing tracks go to the cloud archive only when
- * cloud downloads are usable (enabled, token saved, valid base URL); otherwise — and for every
- * non-cloud track — they fall back to the explicit smart downloader so Download is never a
- * silent no-op. Duplicate track ids keep their first occurrence.
+ * Plans explicit Download targets: when cloud downloads are usable (enabled, token saved, valid
+ * base URL) every missing track — linked or unlinked — goes to the cloud archive; otherwise they
+ * fall back to the explicit smart downloader so Download is never a silent no-op. Duplicate track
+ * ids keep their first occurrence.
  */
 fun planExplicitOfflineDownloads(
     tracks: List<Track>,
@@ -145,17 +155,17 @@ fun planExplicitOfflineDownloads(
     val cloudUsable = cloud.enabled &&
         cloud.token.isNotBlank() &&
         CloudUrls.normalizeBaseUrl(cloud.baseUrl) != null
-    val cloudLinked = ArrayList<Track>()
+    val cloudTargets = ArrayList<Track>()
     val smartIds = ArrayList<String>()
     for (track in tracks.distinctBy { it.id }) {
-        if (cloudUsable && !track.cloudTrackId.isNullOrBlank()) {
-            cloudLinked += track
+        if (cloudUsable) {
+            cloudTargets += track
         } else {
             smartIds += track.id
         }
     }
     return ExplicitOfflineDownloadPlan(
-        cloudGroups = if (cloudLinked.isEmpty()) emptyList() else planCloudOfflineDownloads(cloudLinked),
+        cloudGroups = if (cloudTargets.isEmpty()) emptyList() else planCloudOfflineDownloads(cloudTargets),
         smartTrackIds = smartIds,
     )
 }

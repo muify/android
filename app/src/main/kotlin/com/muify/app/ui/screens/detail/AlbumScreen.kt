@@ -293,6 +293,7 @@ fun AlbumScreen(
                         )
                     },
                     onMoreClick = { overlays.openTrackMenu(track) },
+                    onDownloadClick = { vm.downloadTrackForOffline(track) },
                     onLongClick = { overlays.openTrackMenu(track) },
                     index = index,
                     indexLabel = (track.trackNumber.takeIf { it > 0 } ?: (index + 1)).toString(),

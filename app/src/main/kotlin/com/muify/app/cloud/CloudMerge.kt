@@ -180,6 +180,32 @@ object CloudMerge {
     )
 
     /**
+     * Links an unlinked local [track] to a cloud track id returned by `POST /v1/requests` while
+     * marking its audio as queued. Existing cloud links are returned unchanged so a queued
+     * response never overwrites an established link.
+     */
+    fun linkCloudTrack(
+        track: Track,
+        cloudTrackId: String,
+        cloudArtistId: String?,
+        cloudAlbumId: String?,
+        audioStatus: String = "queued",
+        updatedAt: Long = 0L,
+    ): Track {
+        val id = cloudTrackId.trim()
+        if (id.isEmpty()) return track
+        if (!track.cloudTrackId.isNullOrBlank()) return track
+        return track.copy(
+            cloudTrackId = id,
+            cloudArtistId = cloudArtistId?.trim()?.takeIf { it.isNotEmpty() } ?: track.cloudArtistId,
+            cloudAlbumId = cloudAlbumId?.trim()?.takeIf { it.isNotEmpty() } ?: track.cloudAlbumId,
+            cloudAudioAvailable = false,
+            cloudAudioStatus = audioStatus,
+            cloudUpdatedAt = maxOf(track.cloudUpdatedAt, updatedAt.coerceAtLeast(0L)),
+        )
+    }
+
+    /**
      * Applies one `POST /v1/tracks/status` item to a linked [track] without a manifest sync.
      *
      * Updates `cloudAudioStatus`, `cloudAudioAvailable` (`audioAvailable` or status `available`),

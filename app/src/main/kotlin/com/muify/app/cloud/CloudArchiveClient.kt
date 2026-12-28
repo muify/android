@@ -2,9 +2,19 @@ package com.muify.app.cloud
 
 import com.muify.app.model.CloudStatsSnapshot
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -23,6 +33,33 @@ import kotlin.coroutines.resumeWithException
 // ------------------------------------------------------------------------------------------------
 // Wire DTOs (kotlinx.serialization; every field defaulted so partial/older server responses parse)
 // ------------------------------------------------------------------------------------------------
+
+/**
+ * Decodes whole-number JSON decimals (for example `1700000000000.0`) into [Long]. Older or
+ * imported archive docs can store timestamps as JSON floats; strict kotlinx decoding would
+ * otherwise reject the entire manifest page.
+ */
+internal object FlexibleLongSerializer : KSerializer<Long> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("muify.FlexibleLong", PrimitiveKind.LONG)
+
+    override fun serialize(encoder: Encoder, value: Long) {
+        encoder.encodeLong(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Long {
+        val jsonDecoder = decoder as? JsonDecoder ?: return decoder.decodeLong()
+        val raw = (jsonDecoder.decodeJsonElement() as? JsonPrimitive)?.contentOrNull
+            ?: throw SerializationException("Expected a number for Long")
+        raw.toLongOrNull()?.let { return it }
+        raw.toDoubleOrNull()?.let { value ->
+            if (value.isFinite() && value >= Long.MIN_VALUE.toDouble() && value <= Long.MAX_VALUE.toDouble()) {
+                return value.toLong()
+            }
+        }
+        throw SerializationException("Expected a number for Long")
+    }
+}
 
 @Serializable
 data class CloudHealthDto(
@@ -74,6 +111,7 @@ data class CloudImportResultDto(
 data class CloudPage<T>(
     val items: List<T> = emptyList(),
     val nextCursor: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val serverTime: Long = 0L,
 )
 
@@ -109,6 +147,7 @@ data class CloudTracksStatsDto(
 
 @Serializable
 data class CloudAudioStatsDto(
+    @Serializable(with = FlexibleLongSerializer::class)
     val bytes: Long = 0L,
 )
 
@@ -129,6 +168,7 @@ data class CloudJobsStatsDto(
 
 @Serializable
 data class CloudStatsDto(
+    @Serializable(with = FlexibleLongSerializer::class)
     val updatedAt: Long = 0L,
     val artists: CloudArtistsStatsDto = CloudArtistsStatsDto(),
     val albums: CloudAlbumsStatsDto = CloudAlbumsStatsDto(),
@@ -187,6 +227,7 @@ data class CloudArtistDto(
     val disbandedYear: Int? = null,
     val members: List<String> = emptyList(),
     val stats: CloudArtistStatsDto? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val updatedAt: Long = 0L,
 )
 
@@ -202,6 +243,7 @@ data class CloudAlbumDto(
     val trackCount: Int = 0,
     val label: String? = null,
     val genres: List<String> = emptyList(),
+    @Serializable(with = FlexibleLongSerializer::class)
     val updatedAt: Long = 0L,
 )
 
@@ -209,6 +251,7 @@ data class CloudAlbumDto(
 data class CloudTrackAudioDto(
     val status: String = "none",
     val provider: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val sizeBytes: Long = 0L,
     val contentType: String? = null,
     val bitrateKbps: Int? = null,
@@ -230,6 +273,7 @@ data class CloudTrackDto(
     val albumTitle: String? = null,
     val title: String = "",
     val artists: List<String> = emptyList(),
+    @Serializable(with = FlexibleLongSerializer::class)
     val durationMs: Long = 0L,
     val trackNumber: Int = 0,
     val discNumber: Int = 1,
@@ -239,6 +283,7 @@ data class CloudTrackDto(
     val license: String? = null,
     val sourceUrl: String? = null,
     val attribution: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val updatedAt: Long = 0L,
 ) {
     /** True when the cloud server currently has downloadable legal audio for this track. */
@@ -265,15 +310,18 @@ data class CloudTrackStatusDto(
     val audioAvailable: Boolean = false,
     val streamUrl: String? = null,
     val audioSha256: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val audioSizeBytes: Long = 0L,
     val audioContentType: String? = null,
     val audioDownloadedAt: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class)
     val updatedAt: Long = 0L,
 )
 
 @Serializable
 data class CloudTrackStatusResponseDto(
     val items: List<CloudTrackStatusDto> = emptyList(),
+    @Serializable(with = FlexibleLongSerializer::class)
     val serverTime: Long = 0L,
 )
 

@@ -40,6 +40,7 @@ import okio.Timeout
 import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +112,24 @@ class CloudArchiveManagerQueueTest {
         cloudAudioAvailable = cloudAudioAvailable,
         cloudAudioStatus = cloudAudioStatus,
         cloudUpdatedAt = cloudTrackUpdatedAt,
+    )
+
+    private fun catalogTrack(
+        id: String = "loc-cat",
+        title: String = "Shoot First",
+        albumTitle: String = "Tightly Unwound",
+    ) = Track(
+        id = id,
+        title = title,
+        artists = listOf(ArtistRef("ar-local-pineapple", "The Pineapple Thief")),
+        albumId = "album-local-tightly",
+        albumTitle = albumTitle,
+        durationMs = 200_000L,
+        trackNumber = 1,
+        discNumber = 1,
+        audioPath = null,
+        source = SourceKind.IMPORT,
+        addedAt = 42L,
     )
 
     private fun cloudState(
@@ -236,6 +255,10 @@ class CloudArchiveManagerQueueTest {
         var statusFailuresRemaining = 0
         var requestFailuresRemaining = 0
         var requestTrackIds: List<String> = emptyList()
+        var requestTrackId: String? = null
+        var requestArtistId: String? = null
+        var requestAlbumId: String? = null
+        val requestTrackIdByTitle = HashMap<String, String>()
         var failAudio = false
         // When > 0, stream the audio endpoint as many small chunks so onProgress fires per chunk.
         var audioStreamChunks = 0
@@ -274,11 +297,18 @@ class CloudArchiveManagerQueueTest {
                         response(request, 500, """{"error":{"code":"server","message":"temporary"}}""")
                     } else {
                         val dto = json.decodeFromString(CloudDownloadRequestDto.serializer(), body)
+                        val trackId = dto.trackId?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: requestTrackIdByTitle[dto.title]
+                            ?: requestTrackId?.trim()?.takeIf { it.isNotEmpty() }
+                        val trackIds = requestTrackIds.ifEmpty { listOfNotNull(trackId) }
                         val result = CloudDownloadRequestResultDto(
                             requestId = "req-1",
                             kind = dto.kind,
-                            queued = 1,
-                            trackIds = requestTrackIds,
+                            queued = if (trackIds.isEmpty()) 0 else 1,
+                            trackIds = trackIds,
+                            artistId = requestArtistId,
+                            albumId = requestAlbumId,
+                            trackId = trackId,
                         )
                         response(
                             request,
@@ -397,6 +427,40 @@ class CloudArchiveManagerQueueTest {
             }
             if (changed) flush()
             return result
+        }
+
+        override suspend fun linkCloudTrack(
+            localTrackId: String,
+            cloudTrackId: String,
+            cloudArtistId: String?,
+            cloudAlbumId: String?,
+            audioStatus: String,
+        ): Track? {
+            var linked: Track? = null
+            var changed = false
+            _data.update { current ->
+                val index = current.tracks.indexOfFirst { it.id == localTrackId }
+                if (index < 0) {
+                    linked = null
+                    current
+                } else {
+                    val track = current.tracks[index]
+                    val updated = CloudMerge.linkCloudTrack(
+                        track = track,
+                        cloudTrackId = cloudTrackId,
+                        cloudArtistId = cloudArtistId,
+                        cloudAlbumId = cloudAlbumId,
+                        audioStatus = audioStatus,
+                        updatedAt = fixedNow,
+                    )
+                    linked = updated
+                    changed = updated != track
+                    if (changed) current.copy(tracks = current.tracks.toMutableList().also { it[index] = updated })
+                    else current
+                }
+            }
+            if (changed) flush()
+            return linked
         }
 
         override suspend fun attachCloudAudio(
@@ -1257,6 +1321,149 @@ class CloudArchiveManagerQueueTest {
         assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
         assertTrue(repo.data.value.cloud.pendingOfflineDownloadIds.isEmpty())
         manager.setAppForeground(false)
+    }
+
+    @Test
+    fun `requestStreamingQueue queues and links an unlinked track by metadata`() = runTest {
+        val server = FakeCloudServer()
+        server.requestTrackIdByTitle["Shoot First"] = "tr-shoot"
+        server.requestArtistId = "ar-cloud-pineapple"
+        server.requestAlbumId = "al-cloud-tightly"
+        server.statuses["tr-shoot"] = availableStatus("tr-shoot")
+        val track = catalogTrack()
+        val repo = FakeCloudRepository(AppData(tracks = listOf(track), cloud = cloudState()), tempFolder.root)
+        val importer = RecordingImporter()
+        val manager = newManager(repo, server, importer)
+        val messages = collectMessages(manager)
+        runCurrent()
+
+        manager.setAppForeground(true)
+        assertTrue(manager.requestStreamingQueue(track))
+        assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
+        runCurrent()
+
+        val request = server.requests.single()
+        assertEquals("/v1/requests", request.path)
+        val body = json.decodeFromString(CloudDownloadRequestDto.serializer(), request.body)
+        assertEquals("track", body.kind)
+        assertEquals("The Pineapple Thief", body.artist)
+        assertEquals("Tightly Unwound", body.album)
+        assertEquals("Shoot First", body.title)
+        assertNull(body.trackId)
+        val linked = repo.data.value.tracks.single()
+        assertEquals("tr-shoot", linked.cloudTrackId)
+        assertEquals("ar-cloud-pineapple", linked.cloudArtistId)
+        assertEquals("al-cloud-tightly", linked.cloudAlbumId)
+        assertEquals("queued", linked.cloudAudioStatus)
+        assertFalse(linked.cloudAudioAvailable)
+        assertEquals(listOf("tr-shoot"), repo.data.value.cloud.pendingStatusTrackIds)
+        assertTrue(repo.data.value.cloud.pendingOfflineDownloadIds.isEmpty())
+        assertTrue(manager.offlineDownloadStates.value.isEmpty())
+
+        advanceTimeBy(15_000)
+        runCurrent()
+        val ready = repo.data.value.tracks.single()
+        assertTrue(ready.cloudAudioAvailable)
+        assertEquals("available", ready.cloudAudioStatus)
+        assertTrue("streaming must not download device audio", server.audioRequests.isEmpty())
+        assertTrue(importer.importedAttachIds.isEmpty())
+        assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue(messages.isEmpty())
+    }
+
+    @Test
+    fun `requestOfflineDownload queues links and auto-downloads an unlinked track`() = runTest {
+        val server = FakeCloudServer()
+        server.requestTrackIdByTitle["Shoot First"] = "tr-shoot"
+        server.requestArtistId = "ar-cloud-pineapple"
+        server.requestAlbumId = "al-cloud-tightly"
+        server.statuses["tr-shoot"] = availableStatus("tr-shoot")
+        val track = catalogTrack()
+        val repo = FakeCloudRepository(AppData(tracks = listOf(track), cloud = cloudState()), tempFolder.root)
+        val importer = RecordingImporter()
+        val manager = newManager(repo, server, importer)
+        val messages = collectMessages(manager)
+        runCurrent()
+
+        manager.setAppForeground(true)
+        assertTrue(manager.requestOfflineDownload(kind = "track", tracks = listOf(track)))
+        assertEquals(listOf("loc-cat"), repo.data.value.cloud.pendingOfflineDownloadIds)
+        assertEquals(
+            CloudOfflineDownloadState("loc-cat", CloudOfflinePhase.QUEUED),
+            manager.offlineDownloadStates.value["loc-cat"],
+        )
+        runCurrent()
+
+        val request = server.requests.single()
+        assertEquals("/v1/requests", request.path)
+        val body = json.decodeFromString(CloudDownloadRequestDto.serializer(), request.body)
+        assertEquals("track", body.kind)
+        assertEquals("The Pineapple Thief", body.artist)
+        assertEquals("Tightly Unwound", body.album)
+        assertEquals("Shoot First", body.title)
+        assertNull(body.trackId)
+        val linked = repo.data.value.tracks.single()
+        assertEquals("tr-shoot", linked.cloudTrackId)
+        assertEquals("ar-cloud-pineapple", linked.cloudArtistId)
+        assertEquals("al-cloud-tightly", linked.cloudAlbumId)
+        assertEquals("queued", linked.cloudAudioStatus)
+        assertEquals(listOf("tr-shoot"), repo.data.value.cloud.pendingStatusTrackIds)
+        assertEquals(listOf("loc-cat"), repo.data.value.cloud.pendingOfflineDownloadIds)
+
+        advanceTimeBy(15_000)
+        runCurrent()
+        val updated = repo.data.value.tracks.single()
+        assertTrue(updated.cloudAudioAvailable)
+        assertEquals("available", updated.cloudAudioStatus)
+        assertFalse(updated.audioPath.isNullOrBlank())
+        assertEquals(listOf("loc-cat"), importer.importedAttachIds)
+        assertEquals(listOf("tr-shoot"), server.audioRequests)
+        assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue(repo.data.value.cloud.pendingOfflineDownloadIds.isEmpty())
+        assertTrue(manager.offlineDownloadStates.value.isEmpty())
+        assertTrue(messages.isEmpty())
+    }
+
+    @Test
+    fun `repeated unlinked download requests post only one cloud request`() = runTest {
+        val server = FakeCloudServer()
+        server.requestTrackIdByTitle["Shoot First"] = "tr-shoot"
+        val track = catalogTrack()
+        val repo = FakeCloudRepository(AppData(tracks = listOf(track), cloud = cloudState()), tempFolder.root)
+        val manager = newManager(repo, server, RecordingImporter())
+
+        assertTrue(manager.requestOfflineDownload(kind = "track", tracks = listOf(track)))
+        assertTrue(manager.requestOfflineDownload(kind = "track", tracks = listOf(track)))
+        runCurrent()
+
+        assertEquals(1, server.requests.count { it.path == "/v1/requests" })
+        assertEquals("tr-shoot", repo.data.value.tracks.single().cloudTrackId)
+        assertEquals(listOf("loc-cat"), repo.data.value.cloud.pendingOfflineDownloadIds)
+    }
+
+    @Test
+    fun `failed unlinked download request marks offline failed and clears pending`() = runTest {
+        val server = FakeCloudServer()
+        server.requestFailuresRemaining = 1
+        val track = catalogTrack()
+        val repo = FakeCloudRepository(AppData(tracks = listOf(track), cloud = cloudState()), tempFolder.root)
+        val manager = newManager(repo, server, RecordingImporter())
+        val messages = collectMessages(manager)
+        runCurrent()
+
+        manager.setAppForeground(true)
+        assertTrue(manager.requestOfflineDownload(kind = "track", tracks = listOf(track)))
+        runCurrent()
+
+        val failed = repo.data.value.tracks.single()
+        assertTrue(failed.cloudTrackId.isNullOrBlank())
+        assertEquals(CloudOfflinePhase.FAILED, manager.offlineDownloadStates.value["loc-cat"]?.phase)
+        assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue(repo.data.value.cloud.pendingOfflineDownloadIds.isEmpty())
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertTrue(server.statusRequests.isEmpty())
+        assertTrue(messages.isEmpty())
     }
 
     @Test

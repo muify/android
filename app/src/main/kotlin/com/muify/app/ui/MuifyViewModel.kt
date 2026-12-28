@@ -762,9 +762,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     /**
      * Central tap handler for every track row: local files and cloud-ready tracks play in
-     * [contextTracks]; cloud-linked tracks whose audio is not ready are queued in the cloud
-     * archive (inline icons show progress); everything else is a no-op. Never downloads audio to
-     * the device and never shows a popup. Returns true only when playback started.
+     * [contextTracks]; missing tracks (linked or unlinked) are queued in the cloud archive when
+     * it is configured (inline icons show progress); otherwise no-op. Never downloads audio to the
+     * device and never shows a popup. Returns true only when playback started.
      */
     fun activateTrack(
         track: Track,
@@ -785,21 +785,26 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
-     * Explicit Download for one track (song 3-dot menu / header buttons): no-op for local files;
-     * cloud-linked tracks queue cloud acquisition and download to the device once ready when cloud
-     * downloads are configured, otherwise fall back to the explicit smart downloader so Download is
-     * never a silent no-op. No popups — row/download icons show state.
+     * Explicit Download for one track (song row button / 3-dot menu / header buttons): no-op for
+     * local files; when cloud downloads are configured the track is queued in the cloud archive
+     * (linked or unlinked, matched by metadata) and downloaded to the device once ready; otherwise
+     * falls back to the explicit smart downloader so Download is never a silent no-op. No popups —
+     * row/download icons show state.
      */
     fun downloadTrackForOffline(track: Track): Boolean {
         val latest = library.value.track(track.id) ?: track
         if (hasLocalAudio(latest)) return false
-        if (!latest.cloudTrackId.isNullOrBlank()) {
-            val plan = planExplicitOfflineDownloads(listOf(latest), library.value.cloud)
-            if (plan.cloudGroups.isNotEmpty() &&
-                container.cloudArchive.requestOfflineDownload(kind = "track", tracks = listOf(latest))
-            ) {
-                return true
-            }
+        val plan = planExplicitOfflineDownloads(listOf(latest), library.value.cloud)
+        val group = plan.cloudGroups.firstOrNull()
+        if (group != null &&
+            container.cloudArchive.requestOfflineDownload(
+                kind = group.kind,
+                tracks = group.tracks,
+                artistName = group.artistName,
+                albumTitle = group.albumTitle,
+            )
+        ) {
+            return true
         }
         container.smartDownloads.request(latest.id)
         return true
@@ -807,9 +812,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     /**
      * Explicit bulk Download (album/playlist/artist header buttons): skips local files, routes
-     * cloud-linked targets through the cloud archive when cloud downloads are configured, and
-     * sends non-cloud tracks (plus any cloud-linked tracks the archive rejects, or all cloud-linked
-     * tracks when cloud is disabled/token missing/invalid URL) through the explicit smart downloader.
+     * all missing targets through the cloud archive when cloud downloads are configured, and
+     * sends fallback tracks (when cloud is disabled/token missing/invalid URL or the archive
+     * rejects them) through the explicit smart downloader.
      */
     fun downloadTracksForOffline(tracks: List<Track>) {
         if (tracks.isEmpty()) return

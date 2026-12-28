@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -87,6 +88,7 @@ fun MuifyTrackRow(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onDownloadClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     index: Int? = null,
     indexLabel: String? = null,
@@ -279,6 +281,7 @@ fun MuifyTrackRow(
                     cloudState = cloudState,
                     cloudProgress = cloudProgress,
                     onMoreClick = onMoreClick,
+                    onDownloadClick = onDownloadClick,
                     dragHandle = dragHandle,
                 )
             }
@@ -425,6 +428,7 @@ private fun TrackRowTrailing(
     cloudState: TrackCloudUiState?,
     cloudProgress: Float?,
     onMoreClick: () -> Unit,
+    onDownloadClick: (() -> Unit)?,
     dragHandle: (@Composable () -> Unit)?,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -575,6 +579,23 @@ private fun TrackRowTrailing(
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 2.dp),
+            )
+        }
+
+        val downloadClick = onDownloadClick
+        if (!track.hasAudio &&
+            downloadClick != null &&
+            !smartActive &&
+            !active &&
+            cloudState != TrackCloudUiState.OFFLINE_QUEUED &&
+            cloudState != TrackCloudUiState.OFFLINE_DOWNLOADING
+        ) {
+            IconButton48(
+                icon = Icons.Rounded.Download,
+                contentDescription = "Download ${track.title} to device",
+                onClick = downloadClick,
+                tint = MuifyColors.TextSecondary,
+                iconSize = 20.dp,
             )
         }
 

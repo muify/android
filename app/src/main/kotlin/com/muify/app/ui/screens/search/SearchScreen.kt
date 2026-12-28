@@ -517,6 +517,7 @@ fun SearchScreen(
                 onTopPlayFabClick = onTopPlayFabClick,
                 onOpenTrack = openTrack,
                 onTrackMenu = openTrackMenu,
+                onDownloadTrack = { track -> vm.downloadTrackForOffline(track) },
                 onOpenArtist = openArtist,
                 onOpenAlbum = openAlbum,
                 onOpenPlaylist = openPlaylist,
@@ -801,6 +802,7 @@ private fun SearchResultsContent(
     onTopPlayFabClick: () -> Unit,
     onOpenTrack: (Track) -> Unit,
     onTrackMenu: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
     onOpenArtist: (Artist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -902,6 +904,7 @@ private fun SearchResultsContent(
                 cloudProgressFor = cloudProgressFor,
                 onOpenTrack = onOpenTrack,
                 onTrackMenu = onTrackMenu,
+                onDownloadTrack = onDownloadTrack,
             )
         }
 
@@ -999,6 +1002,7 @@ private fun LazyListScope.songsSection(
     cloudProgressFor: (Track) -> Float?,
     onOpenTrack: (Track) -> Unit,
     onTrackMenu: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
 ) {
     item(key = "songs-header") {
         SectionHeader(
@@ -1015,6 +1019,7 @@ private fun LazyListScope.songsSection(
             track = track,
             onClick = { onOpenTrack(track) },
             onMoreClick = { onTrackMenu(track) },
+            onDownloadClick = { onDownloadTrack(track) },
             onLongClick = { onTrackMenu(track) },
             isCurrent = isCurrent,
             isPlaying = isCurrent && playerIsPlaying,

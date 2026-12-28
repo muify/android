@@ -48,6 +48,18 @@ interface CloudArchiveRepository {
      */
     suspend fun applyCloudTrackStatuses(statuses: List<CloudTrackStatusDto>): CloudStatusApplyResult
 
+    /**
+     * Links an unlinked local track to a cloud track id returned by `POST /v1/requests`, marks it
+     * queued, persists immediately and returns the updated track (or null when the track vanished).
+     */
+    suspend fun linkCloudTrack(
+        localTrackId: String,
+        cloudTrackId: String,
+        cloudArtistId: String?,
+        cloudAlbumId: String?,
+        audioStatus: String = "queued",
+    ): Track?
+
     suspend fun attachCloudAudio(trackId: String, audioRel: String, coverRel: String? = null): Track?
 
     fun addMissingCloudTracks(tracks: List<Track>): List<Track>
@@ -86,6 +98,20 @@ class LibraryCloudArchiveRepository(
     override suspend fun applyCloudTrackStatuses(
         statuses: List<CloudTrackStatusDto>,
     ): CloudStatusApplyResult = delegate.applyCloudTrackStatuses(statuses)
+
+    override suspend fun linkCloudTrack(
+        localTrackId: String,
+        cloudTrackId: String,
+        cloudArtistId: String?,
+        cloudAlbumId: String?,
+        audioStatus: String,
+    ): Track? = delegate.linkCloudTrack(
+        localTrackId = localTrackId,
+        cloudTrackId = cloudTrackId,
+        cloudArtistId = cloudArtistId,
+        cloudAlbumId = cloudAlbumId,
+        audioStatus = audioStatus,
+    )
 
     override suspend fun attachCloudAudio(
         trackId: String,

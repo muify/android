@@ -112,6 +112,12 @@ class CloudArchiveManager(
     private val offlineDownloadsLock = Any()
     private val inFlightOfflineDownloads = HashSet<String>()
 
+    // Unlinked tracks have no cloud id until `/v1/requests` returns one. These in-flight sets stop
+    // repeated taps from posting duplicate requests before that response arrives.
+    private val unlinkedRequestLock = Any()
+    private val inFlightUnlinkedStreaming = HashSet<String>()
+    private val inFlightUnlinkedOffline = HashSet<String>()
+
     private val running = AtomicBoolean(false)
     private val generation = AtomicLong(0L)
     private var syncJob: Job? = null
@@ -505,37 +511,48 @@ class CloudArchiveManager(
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Queue a cloud-linked track for streaming. Optimistically marks it `queued`, adds its cloud
-     * id to the pending status set, posts a top-priority `track` request to `/v1/requests`, and
-     * resets the foreground status poller. Never downloads a device file and never emits a popup
-     * message — the inline track icon reflects the state.
+     * Queue a track for streaming in the cloud archive. Linked tracks are optimistically marked
+     * `queued`; unlinked tracks are requested by metadata and linked to the returned cloud id.
+     * Posts a top-priority `track` request to `/v1/requests` and resets the foreground status
+     * poller. Never downloads a device file and never emits a popup message — the inline track
+     * icon reflects the state.
      */
     fun requestStreamingQueue(track: Track): Boolean {
         val state = repository.data.value.cloud
         if (!state.enabled || state.token.isBlank()) return false
         val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl) ?: return false
-        val cloudTrackId = track.cloudTrackId?.trim().orEmpty()
-        if (cloudTrackId.isEmpty()) return false
+        val latest = repository.data.value.track(track.id) ?: track
+        val cloudTrackId = latest.cloudTrackId?.trim().orEmpty()
+        val unlinked = cloudTrackId.isEmpty()
+        if (unlinked && !claimUnlinkedRequest(inFlightUnlinkedStreaming, latest.id)) return true
         val token = state.token
         val myGeneration = generation.get()
-        addPendingStatusCloudIds(listOf(cloudTrackId))
-        refreshPoller(resetSchedule = true)
+        if (!unlinked) {
+            addPendingStatusCloudIds(listOf(cloudTrackId))
+            refreshPoller(resetSchedule = true)
+        }
         scope.launch {
             try {
-                withContext(io) { applyOptimisticQueued(listOf(cloudTrackId)) }
+                if (!unlinked) withContext(io) { applyOptimisticQueued(listOf(cloudTrackId)) }
                 val result = withContext(io) {
                     client.requestDownload(
                         baseUrl = baseUrl,
                         token = token,
                         kind = "track",
-                        artist = track.artists.firstOrNull()?.name.orEmpty(),
-                        album = albumName(track.albumTitle),
-                        title = track.title,
-                        trackId = cloudTrackId,
+                        artist = latest.artists.firstOrNull()?.name.orEmpty(),
+                        album = albumName(latest.albumTitle),
+                        title = latest.title,
+                        trackId = cloudTrackId.takeIf { it.isNotEmpty() },
                     )
                 }
                 if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
-                    val returned = result.trackIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    val returned = returnedCloudIds(result)
+                    if (unlinked) {
+                        val linkedId = linkUnlinkedTrack(latest.id, result)
+                        if (linkedId != null) {
+                            withContext(io) { applyOptimisticQueued(listOf(linkedId)) }
+                        }
+                    }
                     if (returned.isNotEmpty() && addPendingStatusCloudIds(returned)) {
                         refreshPoller(resetSchedule = true)
                     }
@@ -543,7 +560,7 @@ class CloudArchiveManager(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
+                if (!unlinked && generation.get() == myGeneration && repository.data.value.cloud.token == token) {
                     try {
                         failQueuedRequests(
                             cloudIds = listOf(cloudTrackId),
@@ -555,16 +572,19 @@ class CloudArchiveManager(
                         // Best-effort cleanup; pending state is also reset on config changes/disconnect.
                     }
                 }
+            } finally {
+                if (unlinked) releaseUnlinkedRequests(inFlightUnlinkedStreaming, listOf(latest.id))
             }
         }
         return true
     }
 
     /**
-     * Explicit Download action for one or more cloud-linked tracks: starts a device download
-     * immediately for cloud-ready tracks, and queues missing cloud audio (optimistic `queued` +
-     * pending status + pending offline download) so the poller downloads it once available.
-     * Local tracks are ignored. Never emits popup messages.
+     * Explicit Download action for one or more tracks: starts a device download immediately for
+     * cloud-ready tracks, and queues missing cloud audio (optimistic `queued` + pending status +
+     * pending offline download) so the poller downloads it once available. Unlinked tracks are
+     * requested individually by metadata and linked to the returned cloud id. Local tracks are
+     * ignored. Never emits popup messages.
      */
     fun requestOfflineDownload(
         kind: String,
@@ -582,16 +602,29 @@ class CloudArchiveManager(
             .mapNotNull { input ->
                 if (input.id.isBlank()) null else (latestById[input.id] ?: input)
             }
-            .filter { !it.cloudTrackId.isNullOrBlank() && !isPlayable(it) }
+            .filter { !isPlayable(it) }
             .distinctBy { it.id }
         if (usable.isEmpty()) return false
-        val ready = usable.filter { it.cloudAudioAvailable }
-        val missing = usable.filterNot { it.cloudAudioAvailable }
+        val (ready, missing) = usable.partition {
+            it.cloudAudioAvailable && !it.cloudTrackId.isNullOrBlank()
+        }
         val token = state.token
         val myGeneration = generation.get()
+        val normalizedKind = kind.trim().lowercase(Locale.ROOT).ifBlank { "track" }
 
         val pendingStatusBefore = state.pendingStatusTrackIds.map { it.trim() }.toSet()
-        val newMissing = missing.filter { it.cloudTrackId.orEmpty().trim() !in pendingStatusBefore }
+        val linkedNew = ArrayList<Track>()
+        val unlinkedNew = ArrayList<Track>()
+        for (track in missing) {
+            val cloudId = track.cloudTrackId?.trim().orEmpty()
+            if (cloudId.isEmpty()) {
+                if (claimUnlinkedRequest(inFlightUnlinkedOffline, track.id)) unlinkedNew += track
+            } else if (cloudId !in pendingStatusBefore) {
+                linkedNew += track
+            }
+        }
+        val newMissing = linkedNew + unlinkedNew
+        val newMissingLinkedCloudIds = linkedNew.map { it.cloudTrackId.orEmpty().trim() }.filter { it.isNotEmpty() }
 
         addPendingOfflineIds(usable.map { it.id })
         if (ready.isNotEmpty()) {
@@ -617,44 +650,97 @@ class CloudArchiveManager(
                     }
                 }
             }
-            addPendingStatusCloudIds(missing.map { it.cloudTrackId.orEmpty() })
-            // Only tracks whose cloud status was not already pending are posted again; repeated
-            // taps/downloads while a request is queued must not duplicate /v1/requests calls.
+            if (newMissingLinkedCloudIds.isNotEmpty()) addPendingStatusCloudIds(newMissingLinkedCloudIds)
+            // Only tracks whose cloud status was not already pending (or whose unlinked request is
+            // not already in flight) are posted again; repeated taps must not duplicate requests.
             if (newMissing.isNotEmpty()) {
-                val missingCloudIds = newMissing.map { it.cloudTrackId.orEmpty().trim() }.filter { it.isNotEmpty() }
-                val missingLocalIds = newMissing.map { it.id }
                 scope.launch {
+                    val returnedIds = ArrayList<String>()
+                    val failedLocalIds = LinkedHashSet<String>()
                     try {
-                        withContext(io) { applyOptimisticQueued(newMissing.map { it.cloudTrackId.orEmpty() }) }
-                        val failedCloudIds = postCloudRequests(
-                            kind = kind,
-                            tracks = newMissing,
-                            baseUrl = baseUrl,
-                            token = token,
-                            artistName = artistName,
-                            albumTitle = albumTitle,
-                        )
-                        if (failedCloudIds.isNotEmpty() &&
-                            generation.get() == myGeneration &&
-                            repository.data.value.cloud.token == token
-                        ) {
-                            val failedLocalIds = newMissing
-                                .filter { it.cloudTrackId.orEmpty().trim() in failedCloudIds }
-                                .map { it.id }
-                            failQueuedRequests(failedCloudIds, failedLocalIds)
+                        if (newMissingLinkedCloudIds.isNotEmpty()) {
+                            withContext(io) { applyOptimisticQueued(newMissingLinkedCloudIds) }
+                        }
+                        if (linkedNew.isNotEmpty()) {
+                            if (normalizedKind == "track") {
+                                val outcome = postTrackRequests(
+                                    tracks = linkedNew,
+                                    baseUrl = baseUrl,
+                                    token = token,
+                                    artistName = artistName,
+                                    albumTitle = albumTitle,
+                                )
+                                for ((_, result) in outcome.succeeded) returnedIds += returnedCloudIds(result)
+                                failedLocalIds += outcome.failedLocalIds
+                            } else {
+                                val result = postBulkRequest(
+                                    kind = normalizedKind,
+                                    tracks = linkedNew,
+                                    baseUrl = baseUrl,
+                                    token = token,
+                                    artistName = artistName,
+                                    albumTitle = albumTitle,
+                                )
+                                if (result == null) failedLocalIds += linkedNew.map { it.id }
+                            }
+                        }
+                        if (unlinkedNew.isNotEmpty()) {
+                            val outcome = postTrackRequests(
+                                tracks = unlinkedNew,
+                                baseUrl = baseUrl,
+                                token = token,
+                            )
+                            for ((track, result) in outcome.succeeded) {
+                                val linkedId = linkUnlinkedTrack(track.id, result)
+                                if (linkedId == null) {
+                                    failedLocalIds += track.id
+                                } else {
+                                    returnedIds += returnedCloudIds(result)
+                                    returnedIds += linkedId
+                                }
+                            }
+                            failedLocalIds += outcome.failedLocalIds
+                        }
+                        if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
+                            if (returnedIds.isNotEmpty()) {
+                                val uniqueReturned = returnedIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                                withContext(io) { applyOptimisticQueued(uniqueReturned) }
+                                if (addPendingStatusCloudIds(uniqueReturned)) {
+                                    refreshPoller(resetSchedule = true)
+                                }
+                            }
+                            if (failedLocalIds.isNotEmpty()) {
+                                val failed = failedLocalIds.toList()
+                                val failedCloudIds = failed.mapNotNull { localId ->
+                                    repository.data.value.track(localId)?.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() }
+                                }
+                                failQueuedRequests(
+                                    cloudIds = failedCloudIds,
+                                    offlineLocalIds = failed,
+                                )
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Throwable) {
                         if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
                             try {
-                                failQueuedRequests(missingCloudIds, missingLocalIds)
+                                val failedLocalIdsFallback = newMissing.map { it.id }
+                                val failedCloudIds = failedLocalIdsFallback.mapNotNull { localId ->
+                                    repository.data.value.track(localId)?.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() }
+                                }
+                                failQueuedRequests(
+                                    cloudIds = failedCloudIds,
+                                    offlineLocalIds = failedLocalIdsFallback,
+                                )
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Throwable) {
                                 // Best-effort cleanup.
                             }
                         }
+                    } finally {
+                        releaseUnlinkedRequests(inFlightUnlinkedOffline, unlinkedNew.map { it.id })
                     }
                 }
             }
@@ -1025,63 +1111,115 @@ class CloudArchiveManager(
         it.isBlank() || it.equals(UNKNOWN_ALBUM, ignoreCase = true) || it.equals("unknown", ignoreCase = true)
     }.orEmpty()
 
+    private fun claimUnlinkedRequest(set: HashSet<String>, localTrackId: String): Boolean =
+        synchronized(unlinkedRequestLock) { set.add(localTrackId) }
+
+    private fun releaseUnlinkedRequests(set: HashSet<String>, localTrackIds: Collection<String>) {
+        if (localTrackIds.isEmpty()) return
+        synchronized(unlinkedRequestLock) { localTrackIds.forEach { set.remove(it) } }
+    }
+
+    private fun returnedCloudIds(result: CloudDownloadRequestResultDto): List<String> {
+        val ids = ArrayList<String>()
+        result.trackId?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it !in ids) ids += it }
+        for (raw in result.trackIds) {
+            val id = raw.trim()
+            if (id.isNotEmpty() && id !in ids) ids += id
+        }
+        return ids
+    }
+
+    private suspend fun linkUnlinkedTrack(
+        localTrackId: String,
+        result: CloudDownloadRequestResultDto,
+    ): String? {
+        val current = repository.data.value.track(localTrackId) ?: return null
+        if (!current.cloudTrackId.isNullOrBlank()) {
+            return current.cloudTrackId.trim().takeIf { it.isNotEmpty() }
+        }
+        val cloudId = result.trackId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: result.trackIds.firstOrNull { it.isNotBlank() }?.trim()
+            ?: return null
+        val linked = repository.linkCloudTrack(
+            localTrackId = localTrackId,
+            cloudTrackId = cloudId,
+            cloudArtistId = result.artistId,
+            cloudAlbumId = result.albumId,
+            audioStatus = "queued",
+        ) ?: return null
+        return linked.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private data class TrackRequestsOutcome(
+        val succeeded: List<Pair<Track, CloudDownloadRequestResultDto>> = emptyList(),
+        val failedLocalIds: Set<String> = emptySet(),
+    )
+
     /**
-     * Posts `/v1/requests` for [tracks] and returns the cloud ids whose request failed. Per-track
-     * requests keep going after one failure; album/artist requests fail as a unit.
+     * Posts per-track `/v1/requests` calls and keeps going after one failure.
      */
-    private suspend fun postCloudRequests(
+    private suspend fun postTrackRequests(
+        tracks: List<Track>,
+        baseUrl: String,
+        token: String,
+        artistName: String = "",
+        albumTitle: String = "",
+    ): TrackRequestsOutcome {
+        val succeeded = ArrayList<Pair<Track, CloudDownloadRequestResultDto>>()
+        val failed = LinkedHashSet<String>()
+        for (track in tracks) {
+            try {
+                val result = withContext(io) {
+                    client.requestDownload(
+                        baseUrl = baseUrl,
+                        token = token,
+                        kind = "track",
+                        artist = artistName.ifBlank { track.artists.firstOrNull()?.name.orEmpty() },
+                        album = albumTitle.ifBlank { albumName(track.albumTitle) },
+                        title = track.title,
+                        trackId = track.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() },
+                    )
+                }
+                succeeded += track to result
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                failed += track.id
+            }
+        }
+        return TrackRequestsOutcome(succeeded, failed)
+    }
+
+    /**
+     * Posts one album/artist `/v1/requests` call for linked tracks; returns null on failure.
+     */
+    private suspend fun postBulkRequest(
         kind: String,
         tracks: List<Track>,
         baseUrl: String,
         token: String,
         artistName: String,
         albumTitle: String,
-    ): Set<String> {
-        val normalizedKind = kind.trim().lowercase(Locale.ROOT).ifBlank { "track" }
-        if (normalizedKind == "track") {
-            val failed = HashSet<String>()
-            for (track in tracks) {
-                try {
-                    withContext(io) {
-                        client.requestDownload(
-                            baseUrl = baseUrl,
-                            token = token,
-                            kind = "track",
-                            artist = artistName.ifBlank { track.artists.firstOrNull()?.name.orEmpty() },
-                            album = albumTitle.ifBlank { albumName(track.albumTitle) },
-                            title = track.title,
-                            trackId = track.cloudTrackId,
-                        )
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    track.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() }?.let { failed += it }
-                }
-            }
-            return failed
-        }
-        val first = tracks.firstOrNull() ?: return emptySet()
-        val allCloudIds = tracks.mapNotNull { it.cloudTrackId?.trim()?.takeIf { id -> id.isNotEmpty() } }
+    ): CloudDownloadRequestResultDto? {
+        val first = tracks.firstOrNull() ?: return null
         return try {
             withContext(io) {
                 client.requestDownload(
                     baseUrl = baseUrl,
                     token = token,
-                    kind = normalizedKind,
+                    kind = kind,
                     artist = artistName.ifBlank { first.artists.firstOrNull()?.name.orEmpty() },
                     album = albumTitle.ifBlank { albumName(first.albumTitle) },
                     title = "",
-                    artistId = if (normalizedKind == "artist") first.cloudArtistId else null,
-                    albumId = if (normalizedKind == "album") first.cloudAlbumId else null,
+                    artistId = if (kind == "artist") first.cloudArtistId else null,
+                    albumId = if (kind == "album") first.cloudAlbumId else null,
                     trackId = null,
                 )
             }
-            emptySet()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
-            allCloudIds.toSet()
+            null
         }
     }
 

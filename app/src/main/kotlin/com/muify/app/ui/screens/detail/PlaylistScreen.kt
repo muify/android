@@ -523,6 +523,9 @@ fun PlaylistScreen(
                                 )
                             }
                         },
+                        onDownloadClick = {
+                            if (!sorting) vm.downloadTrackForOffline(track)
+                        },
                         isCurrent = player.currentTrackId == track.id,
                         isPlaying = player.isPlaying,
                         download = downloadsByTrackId[track.id],

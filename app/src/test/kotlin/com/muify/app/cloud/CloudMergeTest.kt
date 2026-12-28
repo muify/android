@@ -1109,4 +1109,33 @@ class CloudMergeTest {
         assertNull(updated.cloudContentType)
         assertEquals(1_500L, updated.cloudUpdatedAt)
     }
+
+    @Test
+    fun `linkCloudTrack links an unlinked track as queued and leaves existing links untouched`() {
+        val unlinked = linkedTrack(cloudTrackId = null)
+        val linked = CloudMerge.linkCloudTrack(
+            track = unlinked,
+            cloudTrackId = " tr-new ",
+            cloudArtistId = "ar-cloud",
+            cloudAlbumId = "al-cloud",
+            audioStatus = "queued",
+            updatedAt = 1_500L,
+        )
+        assertEquals("tr-new", linked.cloudTrackId)
+        assertEquals("ar-cloud", linked.cloudArtistId)
+        assertEquals("al-cloud", linked.cloudAlbumId)
+        assertEquals("queued", linked.cloudAudioStatus)
+        assertFalse(linked.cloudAudioAvailable)
+        assertEquals(1_500L, linked.cloudUpdatedAt)
+
+        val existing = linkedTrack(
+            cloudTrackId = "tr-existing",
+            cloudAudioAvailable = true,
+            cloudAudioStatus = "available",
+        )
+        assertSame(
+            existing,
+            CloudMerge.linkCloudTrack(existing, "tr-other", null, null, "queued", 9_999L),
+        )
+    }
 }

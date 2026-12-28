@@ -1612,6 +1612,45 @@ class LibraryRepository(
     }
 
     /**
+     * Links an unlinked local track to a cloud track id returned by `POST /v1/requests`, marks
+     * its audio queued and persists immediately. Existing links are left unchanged.
+     */
+    suspend fun linkCloudTrack(
+        localTrackId: String,
+        cloudTrackId: String,
+        cloudArtistId: String?,
+        cloudAlbumId: String?,
+        audioStatus: String = "queued",
+    ): Track? = withContext(io) {
+        var linked: Track? = null
+        var changed = false
+        val now = clock()
+        _data.update { current ->
+            val index = current.tracks.indexOfFirst { it.id == localTrackId }
+            if (index < 0) {
+                linked = null
+                current
+            } else {
+                val track = current.tracks[index]
+                val updated = CloudMerge.linkCloudTrack(
+                    track = track,
+                    cloudTrackId = cloudTrackId,
+                    cloudArtistId = cloudArtistId,
+                    cloudAlbumId = cloudAlbumId,
+                    audioStatus = audioStatus,
+                    updatedAt = now,
+                )
+                linked = updated
+                changed = updated != track
+                if (changed) current.copy(tracks = current.tracks.toMutableList().also { it[index] = updated })
+                else current
+            }
+        }
+        if (changed) flush()
+        linked
+    }
+
+    /**
      * Attaches audio downloaded from the Muify Cloud archive to an existing track (setting
      * `source = cloud`, `cloudSource = true` and `cloudAudioAvailable = true`) and persists
      * immediately. Any previous audio file is left on disk untouched.

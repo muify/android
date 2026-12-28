@@ -400,6 +400,7 @@ fun LibraryScreen(
                                     )
                                 },
                                 onMoreClick = { overlays.openTrackMenu(track, playlistId = null) },
+                                onDownloadClick = { vm.downloadTrackForOffline(track) },
                                 onLongClick = { overlays.openTrackMenu(track, playlistId = null) },
                                 isCurrent = player.currentTrackId == track.id,
                                 isPlaying = player.currentTrackId == track.id && player.isPlaying,
@@ -513,6 +514,7 @@ fun LibraryScreen(
                                             )
                                         },
                                         onMoreClick = { overlays.openTrackMenu(track, playlistId = null) },
+                                        onDownloadClick = { vm.downloadTrackForOffline(track) },
                                         onLongClick = { overlays.openTrackMenu(track, playlistId = null) },
                                         isCurrent = isCurrent,
                                         isPlaying = isCurrent && player.isPlaying,

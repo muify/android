@@ -301,6 +301,40 @@ class CloudArchiveManagerSyncTest {
             return result
         }
 
+        override suspend fun linkCloudTrack(
+            localTrackId: String,
+            cloudTrackId: String,
+            cloudArtistId: String?,
+            cloudAlbumId: String?,
+            audioStatus: String,
+        ): Track? {
+            var linked: Track? = null
+            var changed = false
+            _data.update { current ->
+                val index = current.tracks.indexOfFirst { it.id == localTrackId }
+                if (index < 0) {
+                    linked = null
+                    current
+                } else {
+                    val track = current.tracks[index]
+                    val updated = CloudMerge.linkCloudTrack(
+                        track = track,
+                        cloudTrackId = cloudTrackId,
+                        cloudArtistId = cloudArtistId,
+                        cloudAlbumId = cloudAlbumId,
+                        audioStatus = audioStatus,
+                        updatedAt = fixedNow,
+                    )
+                    linked = updated
+                    changed = updated != track
+                    if (changed) current.copy(tracks = current.tracks.toMutableList().also { it[index] = updated })
+                    else current
+                }
+            }
+            if (changed) flush()
+            return linked
+        }
+
         override suspend fun attachCloudAudio(
             trackId: String,
             audioRel: String,

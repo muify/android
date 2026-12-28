@@ -267,6 +267,34 @@ class CloudArchiveClientTest {
     }
 
     @Test
+    fun `archive manifests parse whole-number decimals for long numeric fields`() = runBlocking {
+        val bodies = mapOf(
+            "/v1/archive/artists" to """{"items":[{"_id":"ar-1","name":"Auri","updatedAt":1798485351222.0,
+                "stats":{"albumCount":1,"trackCount":2,"audioAvailable":0,"audioQueued":0,
+                "audioMissing":2,"audioFailed":0}}],"nextCursor":null,"serverTime":1798490751714.0}""",
+            "/v1/archive/albums" to """{"items":[{"_id":"al-1","artistId":"ar-1","title":"Auri",
+                "updatedAt":55.0}],"nextCursor":null,"serverTime":56.0}""",
+            "/v1/archive/tracks" to """{"items":[{"_id":"tr-1","artistId":"ar-1","albumId":"al-1",
+                "title":"The Space Between","artists":["Auri"],"durationMs":210000.0,"updatedAt":500.0,
+                "audio":{"status":"available","sizeBytes":2048.0,
+                "streamUrl":"/v1/tracks/tr-1/audio"}}],"nextCursor":null,"serverTime":501.0}""",
+        )
+        val (api, _) = client { request -> json(request, 200, bodies.getValue(request.url.encodedPath)) }
+        val artists = api.archiveArtists(baseUrl, token)
+        assertEquals(1_798_485_351_222L, artists.items.single().updatedAt)
+        assertEquals(1_798_490_751_714L, artists.serverTime)
+        val albums = api.archiveAlbums(baseUrl, token)
+        assertEquals(55L, albums.items.single().updatedAt)
+        assertEquals(56L, albums.serverTime)
+        val tracks = api.archiveTracks(baseUrl, token)
+        val track = tracks.items.single()
+        assertEquals(210_000L, track.durationMs)
+        assertEquals(500L, track.updatedAt)
+        assertEquals(2048L, track.audio?.sizeBytes)
+        assertEquals(501L, tracks.serverTime)
+    }
+
+    @Test
     fun `enqueue posts to the artist enqueue endpoint`() = runBlocking {
         val (api, requests) = client { request ->
             json(request, 200, """{"queued":4,"alreadyQueued":2,"alreadyAvailable":10,"total":16}""")

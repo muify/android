@@ -206,6 +206,7 @@ fun ArtistCollectionScreen(
                             )
                         },
                         onMoreClick = { overlays.openTrackMenu(track) },
+                        onDownloadClick = { vm.downloadTrackForOffline(track) },
                         onLongClick = { overlays.openTrackMenu(track) },
                         isCurrent = player.currentTrackId == track.id,
                         isPlaying = player.isPlaying,

@@ -199,7 +199,7 @@ class TrackCloudUiStateTest {
     }
 
     @Test
-    fun `activation queues cloud-linked tracks whose audio is not ready`() {
+    fun `activation queues missing tracks while cloud is configured`() {
         assertEquals(
             TrackActivationAction.QUEUE_CLOUD,
             resolveTrackActivation(hasLocalFile = false, track = track(), cloud = cloud),
@@ -209,6 +209,14 @@ class TrackCloudUiStateTest {
             resolveTrackActivation(
                 hasLocalFile = false,
                 track = track(cloudAudioStatus = "failed"),
+                cloud = cloud,
+            ),
+        )
+        assertEquals(
+            TrackActivationAction.QUEUE_CLOUD,
+            resolveTrackActivation(
+                hasLocalFile = false,
+                track = track(cloudTrackId = null),
                 cloud = cloud,
             ),
         )
@@ -232,7 +240,11 @@ class TrackCloudUiStateTest {
         )
         assertEquals(
             TrackActivationAction.NONE,
-            resolveTrackActivation(false, track(cloudTrackId = null), cloud),
+            resolveTrackActivation(false, track(cloudTrackId = null), noToken),
+        )
+        assertEquals(
+            TrackActivationAction.NONE,
+            resolveTrackActivation(false, track(cloudTrackId = null), disabled),
         )
     }
 
@@ -241,9 +253,13 @@ class TrackCloudUiStateTest {
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun `download plan ignores empty and unlinked lists`() {
+    fun `download plan ignores empty input and requests unlinked tracks individually`() {
         assertTrue(planCloudOfflineDownloads(emptyList()).isEmpty())
-        assertTrue(planCloudOfflineDownloads(listOf(track(id = "a", cloudTrackId = null))).isEmpty())
+        val unlinked = track(id = "a", cloudTrackId = null)
+        val plan = planCloudOfflineDownloads(listOf(unlinked))
+        assertEquals(1, plan.size)
+        assertEquals("track", plan.single().kind)
+        assertEquals(listOf(unlinked), plan.single().tracks)
     }
 
     @Test
@@ -304,15 +320,32 @@ class TrackCloudUiStateTest {
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun `explicit download plan routes cloud-linked tracks to the cloud when configured`() {
+    fun `explicit download plan routes all missing tracks to the cloud when configured`() {
         val a = track(id = "a", albumId = "al-1")
         val b = track(id = "b", albumId = "al-1")
-        val local = track(id = "c", cloudTrackId = null)
-        val plan = planExplicitOfflineDownloads(listOf(a, b, local), cloud)
-        assertEquals(1, plan.cloudGroups.size)
-        assertEquals("album", plan.cloudGroups.single().kind)
-        assertEquals(listOf(a, b), plan.cloudGroups.single().tracks)
-        assertEquals(listOf("c"), plan.smartTrackIds)
+        val unlinked = track(id = "c", albumId = "al-1", cloudTrackId = null)
+        val plan = planExplicitOfflineDownloads(listOf(a, b, unlinked), cloud)
+        assertEquals(2, plan.cloudGroups.size)
+        val albumGroup = plan.cloudGroups[0]
+        assertEquals("album", albumGroup.kind)
+        assertEquals(listOf(a, b), albumGroup.tracks)
+        val trackGroup = plan.cloudGroups[1]
+        assertEquals("track", trackGroup.kind)
+        assertEquals(listOf(unlinked), trackGroup.tracks)
+        assertTrue(plan.smartTrackIds.isEmpty())
+    }
+
+    @Test
+    fun `cloud download plan splits unlinked tracks from linked album grouping`() {
+        val a = track(id = "a", albumId = "al-1")
+        val b = track(id = "b", albumId = "al-1")
+        val unlinked = track(id = "c", albumId = "al-1", cloudTrackId = null)
+        val plan = planCloudOfflineDownloads(listOf(a, b, unlinked))
+        assertEquals(2, plan.size)
+        assertEquals("album", plan[0].kind)
+        assertEquals(listOf(a, b), plan[0].tracks)
+        assertEquals("track", plan[1].kind)
+        assertEquals(listOf(unlinked), plan[1].tracks)
     }
 
     @Test
