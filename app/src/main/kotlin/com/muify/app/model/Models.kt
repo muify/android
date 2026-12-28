@@ -110,6 +110,13 @@ data class Track(
     val cloudUpdatedAt: Long = 0L,
     /** True when the playable audio file on this device was downloaded from Muify Cloud. */
     val cloudSource: Boolean = false,
+    /** Cloud audio status from the latest manifest/status payload (`none`, `queued`, `available`, ...). */
+    val cloudAudioStatus: String = "",
+    /** Audio-scoped cloud revision fields from the manifest/status DTO (stream cache keys). */
+    val cloudSha256: String? = null,
+    val cloudSizeBytes: Long = 0L,
+    val cloudDownloadedAt: Long = 0L,
+    val cloudContentType: String? = null,
 ) {
     val artistLine: String
         get() = artists.joinToString(", ") { it.name }.ifBlank { UNKNOWN_ARTIST }
@@ -478,11 +485,41 @@ data class CloudArchiveState(
     /** Number of cloud-linked tracks in the local library after the last sync. */
     val cloudTracksImported: Int = 0,
     /**
-     * Local track IDs the user explicitly asked to download from the cloud (song/album/artist
-     * download buttons). Only these are fetched to the phone, never the whole archive.
+     * Local track IDs whose cloud audio status is still acquiring (`queued`, ...) and must be
+     * polled through `POST /v1/tracks/status`.
+     */
+    val pendingStatusTrackIds: List<String> = emptyList(),
+    /**
+     * Local track IDs the user explicitly asked to download to this device from the cloud
+     * (song/album/artist download buttons). The poller downloads them once audio is available.
+     */
+    val pendingOfflineDownloadIds: List<String> = emptyList(),
+    /**
+     * Decode-only legacy field: older builds stored explicit cloud download requests here.
+     * Migrated into [pendingOfflineDownloadIds] on load and persisted empty.
      */
     val pendingCloudTrackIds: List<String> = emptyList(),
-)
+) {
+    /**
+     * Migrates legacy [pendingCloudTrackIds] into [pendingOfflineDownloadIds] and clears the
+     * legacy field. Idempotent: already-migrated state returns itself unchanged.
+     */
+    fun migrated(): CloudArchiveState {
+        if (pendingCloudTrackIds.isEmpty()) return this
+        val capacity = pendingOfflineDownloadIds.size + pendingCloudTrackIds.size
+        val merged = ArrayList<String>(capacity)
+        val seen = HashSet<String>(capacity)
+        for (raw in pendingOfflineDownloadIds) {
+            val id = raw.trim()
+            if (id.isNotEmpty() && seen.add(id)) merged += id
+        }
+        for (raw in pendingCloudTrackIds) {
+            val id = raw.trim()
+            if (id.isNotEmpty() && seen.add(id)) merged += id
+        }
+        return copy(pendingOfflineDownloadIds = merged, pendingCloudTrackIds = emptyList())
+    }
+}
 
 @Serializable
 data class AppData(

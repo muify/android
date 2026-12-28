@@ -122,6 +122,12 @@ data class CloudMergeResult(
     val report: CloudMergeReport,
 )
 
+/** Outcome of [CloudMerge.applyCloudStatuses]: the updated snapshot plus classified cloud ids. */
+data class CloudStatusApplyOutcome(
+    val data: AppData,
+    val result: CloudStatusApplyResult,
+)
+
 /**
  * Pure merge of a cloud catalog into an [AppData] snapshot with **cloud precedence on conflicts**.
  *
@@ -172,6 +178,108 @@ object CloudMerge {
         cloudSource = true,
         cloudAudioAvailable = true,
     )
+
+    /**
+     * Applies one `POST /v1/tracks/status` item to a linked [track] without a manifest sync.
+     *
+     * Updates `cloudAudioStatus`, `cloudAudioAvailable` (`audioAvailable` or status `available`),
+     * `cloudUpdatedAt` (never moves backwards) and the audio-scoped revision fields; every other
+     * track field is preserved. `found=false` items (stale cloud id / server without the track)
+     * and `audioStatus=="none"` items (the provider sets `queued` synchronously when a request
+     * succeeds, so `none` for a pending id means acquisition failed) are terminal failures and
+     * mark the track unavailable/`failed`. Returns [track] unchanged when cloud is disabled, the
+     * track is not linked (or linked to another cloud id), or nothing changed.
+     */
+    fun applyCloudStatus(track: Track, status: CloudTrackStatusDto, cloudEnabled: Boolean): Track {
+        if (!cloudEnabled) return track
+        val linkedId = track.cloudTrackId?.trim().orEmpty()
+        if (linkedId.isEmpty()) return track
+        val statusId = status.id.trim()
+        if (statusId.isNotEmpty() && statusId != linkedId) return track
+        val audioStatus = when {
+            !status.found -> "failed"
+            else -> status.audioStatus.trim().lowercase(Locale.ROOT).ifEmpty { "none" }
+                .let { if (it == "none") "failed" else it }
+        }
+        val available = status.found && (status.audioAvailable || audioStatus == "available")
+        val updated = track.copy(
+            cloudAudioAvailable = available,
+            cloudAudioStatus = audioStatus,
+            cloudUpdatedAt = maxOf(track.cloudUpdatedAt, status.updatedAt.coerceAtLeast(0L)),
+            cloudSha256 = if (available) status.audioSha256?.takeIf { it.isNotBlank() } else null,
+            cloudSizeBytes = if (available) status.audioSizeBytes.coerceAtLeast(0L) else 0L,
+            cloudDownloadedAt = if (available) status.audioDownloadedAt?.coerceAtLeast(0L) ?: 0L else 0L,
+            cloudContentType = if (available) status.audioContentType?.takeIf { it.isNotBlank() } else null,
+        )
+        return if (updated == track) track else updated
+    }
+
+    /**
+     * Applies a batch of status items to the linked tracks in [data] atomically and classifies
+     * the payload's cloud ids. A no-op (empty result, same [data] instance) unless [cloudEnabled]
+     * is true and the cloud state holds a saved token.
+     *
+     * Every item with a non-blank id is considered. Available (`found && (audioAvailable ||
+     * audioStatus=="available")`) takes precedence over terminal (`found=false`, `failed`,
+     * `needs_source`, or `none`). Unknown cloud ids are still classified; they just match no track.
+     */
+    fun applyCloudStatuses(
+        data: AppData,
+        statuses: List<CloudTrackStatusDto>,
+        cloudEnabled: Boolean,
+    ): CloudStatusApplyOutcome {
+        val empty = CloudStatusApplyResult(emptyList(), emptyList(), emptyList())
+        if (!cloudEnabled || data.cloud.token.isBlank() || statuses.isEmpty()) {
+            return CloudStatusApplyOutcome(data, empty)
+        }
+        val byCloudId = LinkedHashMap<String, CloudTrackStatusDto>()
+        for (status in statuses) {
+            val id = status.id.trim()
+            if (id.isEmpty()) continue
+            byCloudId.putIfAbsent(id, status)
+        }
+        if (byCloudId.isEmpty()) return CloudStatusApplyOutcome(data, empty)
+
+        val availableCloudIds = ArrayList<String>()
+        val terminalCloudIds = ArrayList<String>()
+        for ((id, status) in byCloudId) {
+            val audioStatus = status.audioStatus.trim().lowercase(Locale.ROOT).ifEmpty { "none" }
+            val available = status.found && (status.audioAvailable || audioStatus == "available")
+            when {
+                available -> availableCloudIds += id
+                !status.found ||
+                    audioStatus == "failed" ||
+                    audioStatus == "needs_source" ||
+                    audioStatus == "none" -> terminalCloudIds += id
+            }
+        }
+
+        val updatedLocalTrackIds = ArrayList<String>()
+        // Copy the track list lazily: a status tick with no matching/changed local track keeps
+        // the original list instance without allocating a full-library copy.
+        var updatedTracks: MutableList<Track>? = null
+        for (index in data.tracks.indices) {
+            val track = data.tracks[index]
+            val cloudId = track.cloudTrackId?.trim().orEmpty()
+            if (cloudId.isEmpty()) continue
+            val status = byCloudId[cloudId] ?: continue
+            val updated = applyCloudStatus(track, status, cloudEnabled = true)
+            if (updated !== track) {
+                val list = updatedTracks ?: data.tracks.toMutableList().also { updatedTracks = it }
+                list[index] = updated
+                updatedLocalTrackIds += track.id
+            }
+        }
+        val nextData = updatedTracks?.let { data.copy(tracks = it) } ?: data
+        return CloudStatusApplyOutcome(
+            data = nextData,
+            result = CloudStatusApplyResult(
+                updatedLocalTrackIds = updatedLocalTrackIds,
+                availableCloudIds = availableCloudIds,
+                terminalCloudIds = terminalCloudIds,
+            ),
+        )
+    }
 
     fun merge(data: AppData, catalog: CloudCatalog, now: Long = System.currentTimeMillis()): CloudMergeResult {
         val cleanArtists = catalog.artists.filter { it.id.isNotBlank() || it.name.isNotBlank() }
@@ -394,6 +502,11 @@ object CloudMerge {
                     cloudArtistId = cloud.artistId.takeIf { it.isNotBlank() },
                     cloudAlbumId = cloud.albumId?.takeIf { it.isNotBlank() },
                     cloudAudioAvailable = cloud.hasCloudAudio,
+                    cloudAudioStatus = cloud.audioStatus,
+                    cloudSha256 = cloud.audio?.sha256?.takeIf { it.isNotBlank() },
+                    cloudSizeBytes = cloud.audio?.sizeBytes?.coerceAtLeast(0L) ?: 0L,
+                    cloudDownloadedAt = cloud.audio?.downloadedAt?.coerceAtLeast(0L) ?: 0L,
+                    cloudContentType = cloud.audio?.contentType?.takeIf { it.isNotBlank() },
                     cloudUpdatedAt = cloud.updatedAt,
                     cloudSource = false,
                 )
@@ -443,6 +556,11 @@ object CloudMerge {
                     cloudArtistId = cloud.artistId.takeIf { it.isNotBlank() } ?: existing.cloudArtistId,
                     cloudAlbumId = cloud.albumId?.takeIf { it.isNotBlank() } ?: existing.cloudAlbumId,
                     cloudAudioAvailable = cloud.hasCloudAudio,
+                    cloudAudioStatus = cloud.audioStatus,
+                    cloudSha256 = cloud.audio?.sha256?.takeIf { it.isNotBlank() },
+                    cloudSizeBytes = cloud.audio?.sizeBytes?.coerceAtLeast(0L) ?: 0L,
+                    cloudDownloadedAt = cloud.audio?.downloadedAt?.coerceAtLeast(0L) ?: 0L,
+                    cloudContentType = cloud.audio?.contentType?.takeIf { it.isNotBlank() },
                     cloudUpdatedAt = maxOf(existing.cloudUpdatedAt, cloud.updatedAt),
                 )
                 if (merged != existing) {

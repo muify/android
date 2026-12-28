@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -45,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,6 +61,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.muify.app.download.SmartDownloadPhase
 import com.muify.app.download.SmartDownloadState
@@ -68,6 +72,7 @@ import com.muify.app.model.Track
 import com.muify.app.model.formatDuration
 import com.muify.app.ui.LocalOverlays
 import com.muify.app.ui.LocalTrackQueue
+import com.muify.app.ui.TrackCloudUiState
 import com.muify.app.ui.TrackQueueSwipe
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyRadii
@@ -89,7 +94,8 @@ fun MuifyTrackRow(
     isPlaying: Boolean = false,
     download: DownloadTask? = null,
     smartDownload: SmartDownloadState? = null,
-    onDownloadClick: (() -> Unit)? = null,
+    cloudState: TrackCloudUiState? = null,
+    cloudProgress: Float? = null,
     showArtist: Boolean = true,
     dragHandle: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -270,7 +276,8 @@ fun MuifyTrackRow(
                     track = track,
                     download = download,
                     smartDownload = smartDownload,
-                    onDownloadClick = onDownloadClick,
+                    cloudState = cloudState,
+                    cloudProgress = cloudProgress,
                     onMoreClick = onMoreClick,
                     dragHandle = dragHandle,
                 )
@@ -415,7 +422,8 @@ private fun TrackRowTrailing(
     track: Track,
     download: DownloadTask?,
     smartDownload: SmartDownloadState?,
-    onDownloadClick: (() -> Unit)?,
+    cloudState: TrackCloudUiState?,
+    cloudProgress: Float?,
     onMoreClick: () -> Unit,
     dragHandle: (@Composable () -> Unit)?,
 ) {
@@ -427,7 +435,19 @@ private fun TrackRowTrailing(
         val needsAudio = !track.hasAudio
         val remoteDone = track.hasAudio &&
             (track.source == SourceKind.ARCHIVE || track.source == SourceKind.DIRECT)
-        val hasStatus = smartActive || smartFailed || active || failed || needsAudio || remoteDone
+        val fallbackStatus = cloudState == null || cloudState == TrackCloudUiState.UNAVAILABLE
+        val cloudHasIcon = when (cloudState) {
+            TrackCloudUiState.LOCAL_DOWNLOADED,
+            TrackCloudUiState.OFFLINE_DOWNLOADING,
+            TrackCloudUiState.OFFLINE_QUEUED,
+            TrackCloudUiState.CLOUD_READY,
+            TrackCloudUiState.CLOUD_ACQUIRING,
+            TrackCloudUiState.CLOUD_QUEUED,
+            TrackCloudUiState.CLOUD_FAILED,
+            -> true
+            TrackCloudUiState.UNAVAILABLE, null -> needsAudio || remoteDone
+        }
+        val hasStatus = smartActive || smartFailed || active || failed || cloudHasIcon
 
         if (smartActive) {
             val progress = smartDownload?.progress
@@ -479,60 +499,71 @@ private fun TrackRowTrailing(
                 }
             }
         } else if (smartFailed || failed) {
-            if (onDownloadClick != null) {
-                IconButton48(
-                    icon = Icons.Rounded.WarningAmber,
-                    contentDescription = "Retry download",
-                    onClick = onDownloadClick,
-                    tint = MuifyColors.Warning,
-                    iconSize = 20.dp,
-                )
-            } else {
-                Box(
-                    modifier = Modifier.size(22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = "Download failed",
-                        tint = MuifyColors.Warning,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        } else if (needsAudio) {
-            if (onDownloadClick != null) {
-                IconButton48(
-                    icon = Icons.Rounded.CloudDownload,
-                    contentDescription = "Download best match",
-                    onClick = onDownloadClick,
-                    tint = MuifyColors.TextSecondary,
-                    iconSize = 22.dp,
-                )
-            } else {
-                Box(
-                    modifier = Modifier.size(22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloudDownload,
-                        contentDescription = "Needs download",
-                        tint = MuifyColors.TextSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        } else if (remoteDone) {
-            Box(
-                modifier = Modifier.size(22.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DownloadDone,
+            // Status only: failures are retried explicitly from the download screen or menu.
+            TrackStatusIcon(
+                icon = Icons.Rounded.WarningAmber,
+                contentDescription = "Download failed",
+                tint = MuifyColors.Warning,
+                iconSize = 18.dp,
+            )
+        } else {
+            when (cloudState) {
+                TrackCloudUiState.LOCAL_DOWNLOADED -> TrackStatusIcon(
+                    icon = Icons.Rounded.DownloadDone,
                     contentDescription = "Downloaded",
                     tint = MuifyColors.Green,
-                    modifier = Modifier.size(16.dp),
+                    iconSize = 16.dp,
                 )
+                TrackCloudUiState.OFFLINE_DOWNLOADING -> TrackStatusSpinner(
+                    contentDescription = "Downloading for offline",
+                    size = 18.dp,
+                    progress = cloudProgress?.coerceIn(0f, 1f),
+                )
+                TrackCloudUiState.OFFLINE_QUEUED -> TrackStatusIcon(
+                    icon = Icons.Rounded.CloudDownload,
+                    contentDescription = "Queued for download",
+                    tint = MuifyColors.TextSecondary,
+                    iconSize = 18.dp,
+                )
+                TrackCloudUiState.CLOUD_READY -> TrackStatusIcon(
+                    icon = Icons.Rounded.Cloud,
+                    contentDescription = "Streams from cloud",
+                    tint = MuifyColors.Green,
+                    iconSize = 18.dp,
+                )
+                TrackCloudUiState.CLOUD_ACQUIRING -> TrackStatusSpinner(
+                    contentDescription = "Getting audio from cloud",
+                    size = 16.dp,
+                )
+                TrackCloudUiState.CLOUD_QUEUED -> TrackStatusIcon(
+                    icon = Icons.Rounded.Schedule,
+                    contentDescription = "Queued in cloud",
+                    tint = MuifyColors.TextSecondary,
+                    iconSize = 18.dp,
+                )
+                TrackCloudUiState.CLOUD_FAILED -> TrackStatusIcon(
+                    icon = Icons.Rounded.WarningAmber,
+                    contentDescription = "Unavailable in cloud",
+                    tint = MuifyColors.Warning,
+                    iconSize = 18.dp,
+                )
+                TrackCloudUiState.UNAVAILABLE, null -> {
+                    if (fallbackStatus && needsAudio) {
+                        TrackStatusIcon(
+                            icon = Icons.Rounded.CloudDownload,
+                            contentDescription = "Needs download",
+                            tint = MuifyColors.TextSecondary,
+                            iconSize = 18.dp,
+                        )
+                    } else if (fallbackStatus && remoteDone) {
+                        TrackStatusIcon(
+                            icon = Icons.Rounded.DownloadDone,
+                            contentDescription = "Downloaded",
+                            tint = MuifyColors.Green,
+                            iconSize = 16.dp,
+                        )
+                    }
+                }
             }
         }
 
@@ -554,5 +585,58 @@ private fun TrackRowTrailing(
             onClick = onMoreClick,
             iconSize = 22.dp,
         )
+    }
+}
+
+/** Non-interactive row status icon (cloud/offline/download state). */
+@Composable
+private fun TrackStatusIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    iconSize: Dp,
+) {
+    Box(
+        modifier = Modifier.size(22.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** Non-interactive row progress indicator with an accessibility description. */
+@Composable
+private fun TrackStatusSpinner(
+    contentDescription: String,
+    size: Dp,
+    progress: Float? = null,
+) {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress != null) {
+            // Determinate progress: updates only when the download manager publishes a new 5% step.
+            CircularProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.size(size),
+                color = MuifyColors.Green,
+                strokeWidth = 2.dp,
+                trackColor = MuifyColors.ProgressTrack,
+            )
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(size),
+                color = MuifyColors.Green,
+                strokeWidth = 2.dp,
+            )
+        }
     }
 }

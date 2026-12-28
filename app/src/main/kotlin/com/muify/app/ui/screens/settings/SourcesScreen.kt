@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +68,7 @@ import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.formatBytes
 import com.muify.app.ui.util.formatCount
 import com.muify.app.ui.util.relativeTime
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -125,6 +127,12 @@ fun SourcesScreen(
                     onToggleEnabled = { enabled -> vm.setCloudEnabled(enabled) },
                     onSyncNow = { vm.syncCloudArchive() },
                     onDisconnect = { vm.disconnectCloud() },
+                )
+            }
+            item(key = "stream-cache") {
+                StreamCacheCard(
+                    loadSize = { vm.streamCacheSizeBytes() },
+                    onClear = { vm.clearStreamCache() },
                 )
             }
             item(key = "enrichment") {
@@ -1168,6 +1176,53 @@ private fun TelegramLastRunBlock(
             maxLines = 4,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun StreamCacheCard(
+    loadSize: suspend () -> Long,
+    onClear: suspend () -> Unit,
+) {
+    var sizeBytes by remember { mutableStateOf<Long?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        sizeBytes = runCatching { loadSize() }.getOrDefault(0L)
+    }
+    SourcesCard(
+        title = "Stream cache",
+        status = if (clearing) "CLEARING" else "STREAMED AUDIO",
+        statusColor = if (clearing) MuifyColors.Info else MuifyColors.TextSecondary,
+        description = "Cloud tracks you play online are cached here temporarily so replaying them is instant. The cache holds up to 512 MB and evicts the least recently used audio automatically. Offline downloads are stored separately and are never cleared here.",
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = sizeBytes?.let { formatBytes(it) } ?: "…",
+                style = MuifyType.RowTitle,
+                color = MuifyColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            MuifyTextButton(
+                text = "Clear",
+                onClick = {
+                    if (!clearing) {
+                        clearing = true
+                        scope.launch {
+                            runCatching { onClear() }
+                            sizeBytes = runCatching { loadSize() }.getOrDefault(0L)
+                            clearing = false
+                        }
+                    }
+                },
+                enabled = !clearing && (sizeBytes ?: 0L) > 0L,
+            )
+        }
     }
 }
 

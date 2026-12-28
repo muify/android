@@ -81,6 +81,7 @@ fun AlbumScreen(
     val player by vm.player.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
+    val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
 
     val album = remember(library.tracks, library.albumProfiles, albumId) {
@@ -147,8 +148,8 @@ fun AlbumScreen(
                 .distinctBy { MuSearch.normalizeText(it.title) }
         }
     }
-    val smartCandidates = remember(tracks, library.tracks) {
-        tracks.filter { !vm.isTrackPlayable(it) }
+    val downloadCandidates = remember(tracks, library.tracks) {
+        tracks.filter { !vm.hasLocalAudio(it) }
     }
     val downloadsByTrackId = remember(downloads) { downloads.associateBy { it.trackId } }
 
@@ -156,8 +157,8 @@ fun AlbumScreen(
     val contextLoaded = player.currentTrackId != null && player.contextId == contextId
     val contextPlaying = player.isPlaying && player.contextId == contextId
     val shufflingContext = player.shuffle && player.contextId == contextId
-    val onDownload: (() -> Unit)? = if (smartCandidates.size in 1..MAX_SMART_BATCH) {
-        val action: () -> Unit = { vm.smartDownloadTracks(smartCandidates) }
+    val onDownload: (() -> Unit)? = if (downloadCandidates.size in 1..MAX_SMART_BATCH) {
+        val action: () -> Unit = { vm.downloadTracksForOffline(downloadCandidates) }
         action
     } else {
         null
@@ -241,10 +242,10 @@ fun AlbumScreen(
                         shuffleActive = shufflingContext,
                         onDownload = onDownload,
                     )
-                    if (smartCandidates.isNotEmpty() && !tracklistLoading) {
+                    if (downloadCandidates.isNotEmpty() && !tracklistLoading) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "${smartCandidates.size} ${if (smartCandidates.size == 1) "song is" else "songs are"} not on this device — tap a track to find a source.",
+                            text = "${downloadCandidates.size} ${if (downloadCandidates.size == 1) "song is" else "songs are"} not on this device yet — download to keep them offline.",
                             style = MuifyType.Caption,
                             color = MuifyColors.TextSecondary,
                         )
@@ -284,11 +285,12 @@ fun AlbumScreen(
                 MuifyTrackRow(
                     track = track,
                     onClick = {
-                        if (vm.isTrackPlayable(track)) {
-                            vm.playTrackInContext(track, tracks, album.title, contextId)
-                        } else {
-                            vm.smartDownloadTrack(track.id)
-                        }
+                        vm.activateTrack(
+                            track = track,
+                            contextTracks = tracks,
+                            contextName = album.title,
+                            contextId = contextId,
+                        )
                     },
                     onMoreClick = { overlays.openTrackMenu(track) },
                     onLongClick = { overlays.openTrackMenu(track) },
@@ -298,7 +300,8 @@ fun AlbumScreen(
                     isPlaying = player.isPlaying,
                     download = downloadsByTrackId[track.id],
                     smartDownload = smartDownloads[track.id],
-                    onDownloadClick = { vm.smartDownloadTrack(track.id) },
+                    cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
+                    cloudProgress = cloudOfflineStates.value[track.id]?.progress,
                 )
             }
 

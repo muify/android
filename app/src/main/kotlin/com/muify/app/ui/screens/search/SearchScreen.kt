@@ -89,6 +89,7 @@ import com.muify.app.provider.CatalogTrackHit
 import com.muify.app.source.ArchiveSearchItem
 import com.muify.app.ui.LocalOverlays
 import com.muify.app.ui.MuifyViewModel
+import com.muify.app.ui.TrackCloudUiState
 import com.muify.app.ui.components.BrowseTile
 import com.muify.app.ui.components.CoverArt
 import com.muify.app.ui.components.CoverCard
@@ -181,6 +182,7 @@ fun SearchScreen(
     val library by vm.library.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
+    val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
 
     // Only the playback fields this screen needs; position ticks must not recompose Search.
     val playerState = vm.player.collectAsStateWithLifecycle()
@@ -286,7 +288,7 @@ fun SearchScreen(
         }
         val startedAt = System.nanoTime()
         results = withContext(Dispatchers.Default) {
-            searchLibrary(library, settled) { track -> vm.isTrackPlayable(track) }
+            searchLibrary(library, settled) { track -> vm.canPlay(track) }
         }
         Log.d("MuifySearch", "search \"$settled\" took ${(System.nanoTime() - startedAt) / 1_000_000}ms")
     }
@@ -311,26 +313,22 @@ fun SearchScreen(
         }
     }
 
-    // Shared track tap rule: play when downloaded, otherwise start the one-tap smart download.
+    // Shared track tap rule: play local/cloud-ready tracks, queue missing cloud audio inline.
     val openTrack: (Track) -> Unit = { track ->
         recordActiveQuery()
-        if (vm.isTrackPlayable(track)) {
-            vm.playTrackInContext(track, results.tracks, SEARCH_CONTEXT_NAME, SEARCH_CONTEXT_ID)
-        } else {
-            vm.smartDownloadTrack(track.id)
-        }
+        vm.activateTrack(track, results.tracks, SEARCH_CONTEXT_NAME, SEARCH_CONTEXT_ID)
     }
 
     val playTopResult: (SearchTopResult) -> Unit = { top ->
         recordActiveQuery()
         when (top) {
             is SearchTopResult.TopSong -> {
-                val track = top.track
-                if (vm.isTrackPlayable(track)) {
-                    vm.playTrackInContext(track, results.tracks, SEARCH_CONTEXT_NAME, SEARCH_CONTEXT_ID)
-                } else {
-                    vm.smartDownloadTrack(track.id)
-                }
+                vm.activateTrack(
+                    track = top.track,
+                    contextTracks = results.tracks,
+                    contextName = SEARCH_CONTEXT_NAME,
+                    contextId = SEARCH_CONTEXT_ID,
+                )
             }
             is SearchTopResult.TopArtist -> vm.playArtist(top.artist.id)
             is SearchTopResult.TopAlbum -> vm.playAlbum(top.album.id)
@@ -410,7 +408,7 @@ fun SearchScreen(
                 val id = runCatching { vm.materializeCatalogTrack(hit) }.getOrNull()
                 catalogOpening = null
                 if (id != null) {
-                    vm.smartDownloadTrack(id)
+                    vm.library.value.track(id)?.let { track -> vm.downloadTrackForOffline(track) }
                 } else {
                     vm.showMessage("Couldn't add that track. Try again.")
                 }
@@ -507,6 +505,8 @@ fun SearchScreen(
                 playerIsPlaying = playerIsPlaying,
                 downloadsByTrack = downloadsByTrack,
                 smartByTrack = smartDownloads,
+                cloudStateFor = { track -> vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]) },
+                cloudProgressFor = { track -> cloudOfflineStates.value[track.id]?.progress },
                 archiveState = archiveState,
                 catalogState = catalogState,
                 catalogOpening = catalogOpening,
@@ -789,6 +789,8 @@ private fun SearchResultsContent(
     playerIsPlaying: Boolean,
     downloadsByTrack: Map<String, DownloadTask>,
     smartByTrack: Map<String, SmartDownloadState>,
+    cloudStateFor: (Track) -> TrackCloudUiState,
+    cloudProgressFor: (Track) -> Float?,
     archiveState: ArchiveUiState,
     catalogState: CatalogUiState,
     catalogOpening: String?,
@@ -896,6 +898,8 @@ private fun SearchResultsContent(
                 playerIsPlaying = playerIsPlaying,
                 downloadsByTrack = downloadsByTrack,
                 smartByTrack = smartByTrack,
+                cloudStateFor = cloudStateFor,
+                cloudProgressFor = cloudProgressFor,
                 onOpenTrack = onOpenTrack,
                 onTrackMenu = onTrackMenu,
             )
@@ -991,6 +995,8 @@ private fun LazyListScope.songsSection(
     playerIsPlaying: Boolean,
     downloadsByTrack: Map<String, DownloadTask>,
     smartByTrack: Map<String, SmartDownloadState>,
+    cloudStateFor: (Track) -> TrackCloudUiState,
+    cloudProgressFor: (Track) -> Float?,
     onOpenTrack: (Track) -> Unit,
     onTrackMenu: (Track) -> Unit,
 ) {
@@ -1014,7 +1020,8 @@ private fun LazyListScope.songsSection(
             isPlaying = isCurrent && playerIsPlaying,
             download = downloadsByTrack[track.id],
             smartDownload = smartByTrack[track.id],
-            onDownloadClick = { onOpenTrack(track) },
+            cloudState = cloudStateFor(track),
+            cloudProgress = cloudProgressFor(track),
         )
     }
 }
@@ -1197,7 +1204,6 @@ private fun LazyListScope.catalogSection(
                         onClick = { onOpenCatalogTrack(hit) },
                         onMoreClick = { onOpenCatalogAlbumFromHit(hit) },
                         onLongClick = { onOpenCatalogAlbumFromHit(hit) },
-                        onDownloadClick = { onOpenCatalogTrack(hit) },
                     )
                 }
             }

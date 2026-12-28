@@ -11,6 +11,8 @@ import androidx.documentfile.provider.DocumentFile
 import com.muify.app.data.ImportException
 import com.muify.app.data.ImportSummary
 import com.muify.app.cloud.CloudArchiveProgress
+import com.muify.app.cloud.CloudOfflineDownloadState
+import com.muify.app.cloud.CloudPlayback
 import com.muify.app.di.AppContainer
 import com.muify.app.download.LegalSourceMatch
 import com.muify.app.download.SmartDownloadPhase
@@ -28,6 +30,7 @@ import com.muify.app.model.SourceKind
 import com.muify.app.model.Track
 import com.muify.app.model.UNKNOWN_ARTIST
 import com.muify.app.model.stableId
+import com.muify.app.playback.CloudStreamCache
 import com.muify.app.playback.PlaybackPosition
 import com.muify.app.playback.PlayerState
 import com.muify.app.provider.CatalogAlbum
@@ -125,6 +128,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     val folderSyncProgress: StateFlow<FolderSyncProgress> = container.folderSync.progress
     val telegramProgress: StateFlow<TelegramSyncProgress> = container.telegramSync.progress
     val cloudProgress: StateFlow<CloudArchiveProgress> = container.cloudArchive.progress
+    val cloudOfflineStates: StateFlow<Map<String, CloudOfflineDownloadState>> =
+        container.cloudArchive.offlineDownloadStates
     val updateState: StateFlow<UpdateState> = container.updates.state
 
     private val _cloudConnecting = MutableStateFlow(false)
@@ -387,13 +392,28 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     // Small helpers used by the UI
     // ---------------------------------------------------------------------------------------------
 
-    fun isTrackPlayable(track: Track?): Boolean {
+    /**
+     * True when a playable audio file exists on this device. Use for local-only UI (Downloaded
+     * tab, Downloads screen, "already downloaded" checks) and as the local side of [canPlay].
+     */
+    fun hasLocalAudio(track: Track?): Boolean {
         if (track == null) return false
+        if (track.audioPath.isNullOrBlank()) return false
         val file = container.repository.audioFile(track) ?: return false
         return file.exists() && file.length() > 0L
     }
 
-    fun isTrackPlayable(trackId: String): Boolean = isTrackPlayable(library.value.track(trackId))
+    fun hasLocalAudio(trackId: String): Boolean = hasLocalAudio(library.value.track(trackId))
+
+    /**
+     * True when [track] can play now: its audio file is on this device or its cloud audio is
+     * ready to stream. Use for play gating, playable counts, search filters and queue contexts.
+     */
+    fun canPlay(track: Track?): Boolean {
+        if (track == null) return false
+        if (hasLocalAudio(track)) return true
+        return CloudPlayback.streamUrl(track, library.value.cloud) != null
+    }
 
     fun isLiked(trackId: String): Boolean = library.value.likedPlaylist?.trackIds?.contains(trackId) == true
 
@@ -460,7 +480,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         shuffle: Boolean = false,
         randomStart: Boolean = false,
     ) {
-        val playable = tracks.filter { isTrackPlayable(it) }
+        val playable = tracks.filter { canPlay(it) }
         if (playable.isEmpty()) {
             showMessage("No downloaded tracks here yet.")
             return
@@ -481,7 +501,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun playCollection(tracks: List<Track>, contextName: String, contextId: String, shuffled: Boolean) {
-        val playable = tracks.filter { isTrackPlayable(it) }
+        val playable = tracks.filter { canPlay(it) }
         if (playable.isEmpty()) {
             showMessage("No downloaded tracks here yet.")
             return
@@ -511,7 +531,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val data = library.value
         val playlist = playlistFor(data, playlistId) ?: return
         val track = data.track(trackId) ?: return
-        if (!isTrackPlayable(track)) return
+        if (!canPlay(track)) return
         val isLiked = playlist.isLiked || playlist.id == MuifyIds.LIKED_PLAYLIST
         val contextName = if (isLiked) "Liked Songs" else playlist.name
         val contextId = if (isLiked) "liked" else "playlist:${playlist.id}"
@@ -599,7 +619,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun playArchiveItem(item: ArchiveItem, startTrackId: String? = null) {
-        val playable = item.tracks.filter { isTrackPlayable(it) }
+        val playable = item.tracks.filter { hasLocalAudio(it) }
         if (playable.isEmpty()) {
             showMessage("Download a track first to play this release.")
             return
@@ -608,9 +628,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         container.playback.playContext(playable, start, item.title, "archive:${item.identifier}", shuffle = false)
     }
 
-    /** Plays [track] inside [contextTracks]. Returns false when the track has no audio yet. */
+    /** Plays [track] inside [contextTracks]. Returns false when the track cannot play yet. */
     fun playTrackInContext(track: Track, contextTracks: List<Track>, contextName: String, contextId: String): Boolean {
-        if (!isTrackPlayable(track)) return false
+        if (!canPlay(track)) return false
         container.playback.playContext(contextTracks, track.id, contextName, contextId, shuffle = false, randomStart = false)
         return true
     }
@@ -623,7 +643,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun cycleRepeat() = container.playback.cycleRepeat()
 
     fun playNext(track: Track) {
-        if (!isTrackPlayable(track)) {
+        if (!canPlay(track)) {
             showMessage("Download this track before adding it to the queue.")
             return
         }
@@ -635,7 +655,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun addToQueue(track: Track) {
-        if (!isTrackPlayable(track)) {
+        if (!canPlay(track)) {
             showMessage("Download this track before adding it to the queue.")
             return
         }
@@ -741,79 +761,109 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * One-tap smart download: resolves the best source and matching audio automatically (no
-     * source picker). Manual sourcing options are available from the track's 3-dot menu.
+     * Central tap handler for every track row: local files and cloud-ready tracks play in
+     * [contextTracks]; cloud-linked tracks whose audio is not ready are queued in the cloud
+     * archive (inline icons show progress); everything else is a no-op. Never downloads audio to
+     * the device and never shows a popup. Returns true only when playback started.
      */
-    fun smartDownloadTrack(trackId: String) {
-        val track = library.value.track(trackId) ?: return
-        container.cloudArchive.queueArtistsForTracks(listOf(track))
-        if (!isTrackPlayable(track) && requestCloudDownloadsFor(listOf(track))) return
-        container.smartDownloads.request(trackId)
-    }
-
-    fun smartDownloadTracks(tracks: List<Track>) {
-        val missing = tracks.filter { !isTrackPlayable(it) }
-        if (missing.isEmpty()) {
-            showMessage("Already on this device")
-            return
+    fun activateTrack(
+        track: Track,
+        contextTracks: List<Track>,
+        contextName: String,
+        contextId: String,
+    ): Boolean {
+        val latest = library.value.track(track.id) ?: track
+        return when (resolveTrackActivation(hasLocalAudio(latest), latest, library.value.cloud)) {
+            TrackActivationAction.PLAY ->
+                playTrackInContext(latest, contextTracks, contextName, contextId)
+            TrackActivationAction.QUEUE_CLOUD -> {
+                container.cloudArchive.requestStreamingQueue(latest)
+                false
+            }
+            TrackActivationAction.NONE -> false
         }
-        container.cloudArchive.queueArtistsForTracks(missing)
-        if (requestCloudDownloadsFor(missing)) return
-        container.smartDownloads.requestAll(missing.map { it.id })
-        if (missing.size > 1) showMessage("Finding best matches for ${missing.size} tracks…")
     }
 
     /**
-     * Cloud-first download buttons. When the Muify Cloud provider is configured and enabled,
-     * pressing download on a song/album/artist asks the cloud server for that audio with top
-     * priority; only user-requested tracks are fetched to the phone (never the whole archive).
-     * Tracks whose cloud audio is already available download immediately from the cloud.
+     * Explicit Download for one track (song 3-dot menu / header buttons): no-op for local files;
+     * cloud-linked tracks queue cloud acquisition and download to the device once ready when cloud
+     * downloads are configured, otherwise fall back to the explicit smart downloader so Download is
+     * never a silent no-op. No popups — row/download icons show state.
      */
-    private fun requestCloudDownloadsFor(tracks: List<Track>): Boolean {
-        val cloud = library.value.cloud
-        if (!cloud.enabled || cloud.token.isBlank() || tracks.isEmpty()) return false
-        val available = tracks.filter { it.cloudAudioAvailable }
-        val notYetAvailable = tracks.filterNot { it.cloudAudioAvailable }
-        var requested = false
-        if (notYetAvailable.isNotEmpty()) {
-            val albumIds = notYetAvailable.mapNotNull { it.albumId }.distinct()
-            val artistNames = notYetAvailable.map { it.artists.firstOrNull()?.name.orEmpty() }
-                .filter { it.isNotBlank() }
-                .distinct()
-            requested = when {
-                notYetAvailable.size == 1 -> container.cloudArchive.requestCloudDownload(
-                    kind = "track",
-                    tracks = notYetAvailable,
-                )
-                albumIds.size == 1 && notYetAvailable.all { it.albumId == albumIds.first() } -> {
-                    val first = notYetAvailable.first()
-                    container.cloudArchive.requestCloudDownload(
-                        kind = "album",
-                        tracks = notYetAvailable,
-                        artistName = first.artists.firstOrNull()?.name.orEmpty(),
-                        albumTitle = first.albumTitle,
-                    )
-                }
-                artistNames.size == 1 -> container.cloudArchive.requestCloudDownload(
-                    kind = "artist",
-                    tracks = notYetAvailable,
-                    artistName = artistNames.first(),
-                )
-                else -> {
-                    var any = false
-                    for (track in notYetAvailable) {
-                        if (container.cloudArchive.requestCloudDownload(kind = "track", tracks = listOf(track))) any = true
-                    }
-                    any
-                }
+    fun downloadTrackForOffline(track: Track): Boolean {
+        val latest = library.value.track(track.id) ?: track
+        if (hasLocalAudio(latest)) return false
+        if (!latest.cloudTrackId.isNullOrBlank()) {
+            val plan = planExplicitOfflineDownloads(listOf(latest), library.value.cloud)
+            if (plan.cloudGroups.isNotEmpty() &&
+                container.cloudArchive.requestOfflineDownload(kind = "track", tracks = listOf(latest))
+            ) {
+                return true
             }
         }
-        if (available.isNotEmpty()) container.smartDownloads.requestAll(available.map { it.id })
-        return requested || available.isNotEmpty()
+        container.smartDownloads.request(latest.id)
+        return true
+    }
+
+    /**
+     * Explicit bulk Download (album/playlist/artist header buttons): skips local files, routes
+     * cloud-linked targets through the cloud archive when cloud downloads are configured, and
+     * sends non-cloud tracks (plus any cloud-linked tracks the archive rejects, or all cloud-linked
+     * tracks when cloud is disabled/token missing/invalid URL) through the explicit smart downloader.
+     */
+    fun downloadTracksForOffline(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val data = library.value
+        val targets = tracks
+            .map { input -> data.track(input.id) ?: input }
+            .distinctBy { it.id }
+            .filter { !hasLocalAudio(it) }
+        if (targets.isEmpty()) return
+        val plan = planExplicitOfflineDownloads(targets, data.cloud)
+        val smartTrackIds = ArrayList<String>(plan.smartTrackIds)
+        for (group in plan.cloudGroups) {
+            val accepted = container.cloudArchive.requestOfflineDownload(
+                kind = group.kind,
+                tracks = group.tracks,
+                artistName = group.artistName,
+                albumTitle = group.albumTitle,
+            )
+            if (!accepted) smartTrackIds += group.tracks.map { it.id }
+        }
+        if (smartTrackIds.isNotEmpty()) {
+            container.smartDownloads.requestAll(smartTrackIds.distinct())
+        }
+    }
+
+    /**
+     * Resolves the row status icon for [track] from local file presence, cloud configuration and
+     * link/status, and any explicit offline download state. Cheap per row: no library scans.
+     */
+    fun trackCloudUiState(
+        track: Track,
+        offline: CloudOfflineDownloadState? = cloudOfflineStates.value[track.id],
+    ): TrackCloudUiState {
+        val cloud = library.value.cloud
+        return resolveTrackCloudUiState(
+            hasLocalFile = hasLocalAudio(track),
+            cloudEnabled = cloud.enabled && cloud.token.isNotBlank(),
+            track = track,
+            offline = offline,
+        )
+    }
+
+    /** Clears streamed-audio cache entries off the main thread (offline downloads untouched). */
+    suspend fun clearStreamCache() {
+        withContext(Dispatchers.IO) { CloudStreamCache.clear(container.appContext) }
+    }
+
+    /** Current stream cache size in bytes, read off the main thread. */
+    suspend fun streamCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        CloudStreamCache.sizeBytes(container.appContext)
     }
 
     fun downloadTrack(track: Track): Boolean {
-        if (isTrackPlayable(track)) {
+        if (hasLocalAudio(track)) {
             showMessage("Already downloaded")
             return false
         }
@@ -829,7 +879,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun downloadTracks(tracks: List<Track>, sourceLabel: String = "Internet Archive") {
-        val entries = tracks.filter { !isTrackPlayable(it) }
+        val entries = tracks.filter { !hasLocalAudio(it) }
             .mapNotNull { track -> track.downloadUrl?.let { track to it } }
         if (entries.isEmpty()) {
             showMessage("Nothing to download.")
@@ -841,7 +891,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun enqueueAlbumDownload(item: ArchiveItem) {
-        val entries = item.tracks.filter { !isTrackPlayable(it) }.mapNotNull { track -> track.downloadUrl?.let { track to it } }
+        val entries = item.tracks.filter { !hasLocalAudio(it) }.mapNotNull { track -> track.downloadUrl?.let { track to it } }
         if (entries.isEmpty()) {
             showMessage("No downloadable MP3 tracks in this release.")
             return
@@ -1077,7 +1127,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
      */
     fun downloadLegalMatch(trackId: String, match: LegalSourceMatch) {
         val existing = library.value.track(trackId) ?: return
-        if (isTrackPlayable(existing)) {
+        if (hasLocalAudio(existing)) {
             showMessage("Already on this device")
             return
         }
@@ -1395,7 +1445,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             onFailed()
             return
         }
-        if (isTrackPlayable(existing)) {
+        if (hasLocalAudio(existing)) {
             showMessage("Already on this device")
             onFailed()
             return
@@ -1830,7 +1880,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         StorageSummary(
             audioBytes = audioBytes,
             coverBytes = coverBytes,
-            downloadedTracks = data.tracks.count { isTrackPlayable(it) },
+            downloadedTracks = data.tracks.count { hasLocalAudio(it) },
             totalTracks = data.tracks.size,
         )
     }

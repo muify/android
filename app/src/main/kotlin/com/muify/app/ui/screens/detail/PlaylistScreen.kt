@@ -101,6 +101,7 @@ fun PlaylistScreen(
     val player by vm.player.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
+    val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
 
     val playlist = remember(library.playlists, playlistId) {
@@ -194,8 +195,8 @@ fun PlaylistScreen(
     }
     val hasVisibleRows = visibleRows.isNotEmpty()
     val visibleTracks = remember(visibleRows) { visibleRows.map { it.track } }
-    val smartCandidates = remember(visibleRows, library.tracks) {
-        visibleTracks.filter { !vm.isTrackPlayable(it) }
+    val downloadCandidates = remember(visibleRows, library.tracks) {
+        visibleTracks.filter { !vm.hasLocalAudio(it) }
     }
     val downloadsByTrackId = remember(downloads) { downloads.associateBy { it.trackId } }
     // Only playlists the local account owner created/editable can be reordered.
@@ -250,9 +251,9 @@ fun PlaylistScreen(
     val contextPlaying = player.isPlaying && player.contextId == contextId
     val shufflingContext = player.shuffle && player.contextId == contextId
     val onDownload: (() -> Unit)? = if (
-        loadedThrough >= totalTrackCount && smartCandidates.size in 1..MAX_SMART_BATCH
+        loadedThrough >= totalTrackCount && downloadCandidates.size in 1..MAX_SMART_BATCH
     ) {
-        val action: () -> Unit = { vm.smartDownloadTracks(smartCandidates) }
+        val action: () -> Unit = { vm.downloadTracksForOffline(downloadCandidates) }
         action
     } else {
         null
@@ -496,11 +497,12 @@ fun PlaylistScreen(
                             },
                         onClick = {
                             if (!sorting) {
-                                if (vm.isTrackPlayable(track)) {
-                                    vm.playPlaylistTrack(rowPlaylistId, track.id)
-                                } else {
-                                    vm.smartDownloadTrack(track.id)
-                                }
+                                vm.activateTrack(
+                                    track = track,
+                                    contextTracks = library.tracksFor(playlist),
+                                    contextName = contextName,
+                                    contextId = contextId,
+                                )
                             }
                         },
                         onMoreClick = {
@@ -525,7 +527,8 @@ fun PlaylistScreen(
                         isPlaying = player.isPlaying,
                         download = downloadsByTrackId[track.id],
                         smartDownload = smartDownloads[track.id],
-                        onDownloadClick = { vm.smartDownloadTrack(track.id) },
+                        cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
+                        cloudProgress = cloudOfflineStates.value[track.id]?.progress,
                         trailing = if (sorting) emptyTrailing else null,
                         swipeToQueueEnabled = !sorting,
                     )

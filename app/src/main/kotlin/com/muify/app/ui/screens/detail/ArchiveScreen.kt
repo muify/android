@@ -247,7 +247,7 @@ private fun ArchiveContent(
 
     // Library changes when a download lands, so re-resolve playability whenever it updates.
     val playableIds = remember(library, tracks) {
-        archivePlayableIds(tracks) { trackId -> vm.isTrackPlayable(trackId) }
+        archivePlayableIds(tracks) { trackId -> vm.hasLocalAudio(trackId) }
     }
     val tasksByTrack = remember(downloads) { downloads.associateBy { it.trackId } }
     val progress = remember(tracks, tasksByTrack, playableIds) {

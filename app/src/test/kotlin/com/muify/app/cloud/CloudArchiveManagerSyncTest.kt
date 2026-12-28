@@ -30,6 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -80,13 +81,15 @@ class CloudArchiveManagerSyncTest {
 
     private fun cloudState(
         lastCatalogSyncAt: Long = 0L,
-        pendingCloudTrackIds: List<String> = emptyList(),
+        pendingStatusTrackIds: List<String> = emptyList(),
+        pendingOfflineDownloadIds: List<String> = emptyList(),
     ) = CloudArchiveState(
         baseUrl = baseUrl,
         token = token,
         enabled = true,
         lastCatalogSyncAt = lastCatalogSyncAt,
-        pendingCloudTrackIds = pendingCloudTrackIds,
+        pendingStatusTrackIds = pendingStatusTrackIds,
+        pendingOfflineDownloadIds = pendingOfflineDownloadIds,
     )
 
     private fun localTrack(
@@ -252,6 +255,7 @@ class CloudArchiveManagerSyncTest {
         var mergeCalls = 0
         var failMerge = false
         var syncStateFlushes = 0
+        var statusApplyFlushes = 0
 
         override fun updateCloudState(
             persist: Boolean,
@@ -277,6 +281,24 @@ class CloudArchiveManagerSyncTest {
                 if (nextCloud != null) merged.appData.copy(cloud = nextCloud) else merged.appData
             }
             return report
+        }
+
+        override suspend fun applyCloudTrackStatuses(
+            statuses: List<CloudTrackStatusDto>,
+        ): CloudStatusApplyResult {
+            var result = CloudStatusApplyResult(emptyList(), emptyList(), emptyList())
+            var changed = false
+            _data.update { current ->
+                val outcome = CloudMerge.applyCloudStatuses(current, statuses, current.cloud.enabled)
+                result = outcome.result
+                changed = outcome.data !== current
+                outcome.data
+            }
+            if (changed) {
+                statusApplyFlushes++
+                flush()
+            }
+            return result
         }
 
         override suspend fun attachCloudAudio(
@@ -470,17 +492,21 @@ class CloudArchiveManagerSyncTest {
     }
 
     @Test
-    fun `audio download failure is collected and the watermark still advances`() {
+    fun `sync is catalog-only and never downloads cloud audio or touches pending sets`() {
         val pending = localTrack(
             audioPath = null,
             cloudTrackId = trackId,
-            cloudAudioAvailable = false,
+            cloudAudioAvailable = true,
         )
         val server = FakeCloudServer()
         val repo = FakeCloudRepository(
             initial = AppData(
                 tracks = listOf(pending),
-                cloud = cloudState(lastCatalogSyncAt = 0L, pendingCloudTrackIds = listOf(pending.id)),
+                cloud = cloudState(
+                    lastCatalogSyncAt = 0L,
+                    pendingStatusTrackIds = listOf(trackId),
+                    pendingOfflineDownloadIds = listOf(pending.id),
+                ),
             ),
             root = tempFolder.root,
             json = json,
@@ -493,10 +519,26 @@ class CloudArchiveManagerSyncTest {
                 cloud.lastCatalogSyncAt,
             )
             assertEquals(fixedNow, cloud.lastSyncAt)
-            assertTrue("audio failure must be reported, not thrown", cloud.lastError.isNotBlank())
-            assertTrue(cloud.lastError.contains("Leave No Trace"))
-            assertTrue(manager.progress.value.audioFailed == 1)
-            assertTrue(cloud.pendingCloudTrackIds.contains(pending.id))
+            assertEquals("", cloud.lastError)
+            assertEquals("sync must leave pending status ids to the poller", listOf(trackId), cloud.pendingStatusTrackIds)
+            assertEquals(
+                "sync must leave pending offline ids to the poller",
+                listOf(pending.id),
+                cloud.pendingOfflineDownloadIds,
+            )
+            assertTrue(
+                "sync must not download cloud audio",
+                server.requests.none { it.url.encodedPath.endsWith("/audio") },
+            )
+            assertTrue(
+                "sync must not post download requests",
+                server.requests.none { it.url.encodedPath == "/v1/requests" },
+            )
+            assertEquals(0, manager.progress.value.audioTotal)
+            assertEquals(0, manager.progress.value.audioDownloaded)
+            assertEquals(0, manager.progress.value.audioFailed)
+            assertFalse("summary must not mention audio downloads", cloud.lastSummary.contains("downloaded"))
+            assertEquals(null, repo.data.value.tracks.single().audioPath)
         } finally {
             scope.cancel()
         }
@@ -514,7 +556,8 @@ class CloudArchiveManagerSyncTest {
             lastError = "",
             lastStats = CloudStatsSnapshot(updatedAt = 1L, artistsTotal = 2, albumsTotal = 3, tracksTotal = 4),
             cloudTracksImported = 2,
-            pendingCloudTrackIds = listOf("loc-1"),
+            pendingStatusTrackIds = listOf("tr-queued"),
+            pendingOfflineDownloadIds = listOf("loc-1"),
         )
         val original = AppData(tracks = listOf(localTrack()), cloud = saved)
         val file = tempFolder.newFile("sync_state.json")

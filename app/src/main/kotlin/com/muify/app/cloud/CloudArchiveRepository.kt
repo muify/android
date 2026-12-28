@@ -11,6 +11,20 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 /**
+ * Result of applying a batch of `POST /v1/tracks/status` items to the library.
+ *
+ * [updatedLocalTrackIds]: local ids of linked tracks whose cloud fields changed.
+ * [availableCloudIds]: cloud ids of found items whose audio is available.
+ * [terminalCloudIds]: cloud ids resolved as terminal failures (`found=false`, `failed`,
+ * `needs_source`, or `none` for a pending request).
+ */
+data class CloudStatusApplyResult(
+    val updatedLocalTrackIds: List<String> = emptyList(),
+    val availableCloudIds: List<String> = emptyList(),
+    val terminalCloudIds: List<String> = emptyList(),
+)
+
+/**
  * Repository surface used by [CloudArchiveManager]. [LibraryRepository] is adapted through
  * [LibraryCloudArchiveRepository], and JVM unit tests provide an in-memory fake.
  */
@@ -26,6 +40,13 @@ interface CloudArchiveRepository {
         catalog: CloudCatalog,
         transformCloud: ((CloudArchiveState) -> CloudArchiveState)? = null,
     ): CloudMergeReport
+
+    /**
+     * Applies track status items to linked library tracks without a full manifest sync, persists
+     * when anything changed, and classifies the payload's available/terminal cloud ids. A no-op
+     * unless the cloud archive is enabled with a saved token.
+     */
+    suspend fun applyCloudTrackStatuses(statuses: List<CloudTrackStatusDto>): CloudStatusApplyResult
 
     suspend fun attachCloudAudio(trackId: String, audioRel: String, coverRel: String? = null): Track?
 
@@ -61,6 +82,10 @@ class LibraryCloudArchiveRepository(
         catalog: CloudCatalog,
         transformCloud: ((CloudArchiveState) -> CloudArchiveState)?,
     ): CloudMergeReport = delegate.mergeCloudCatalog(catalog, transformCloud)
+
+    override suspend fun applyCloudTrackStatuses(
+        statuses: List<CloudTrackStatusDto>,
+    ): CloudStatusApplyResult = delegate.applyCloudTrackStatuses(statuses)
 
     override suspend fun attachCloudAudio(
         trackId: String,

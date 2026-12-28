@@ -7,6 +7,8 @@ import com.muify.app.BuildConfig
 import com.muify.app.cloud.CloudCatalog
 import com.muify.app.cloud.CloudMerge
 import com.muify.app.cloud.CloudMergeReport
+import com.muify.app.cloud.CloudStatusApplyResult
+import com.muify.app.cloud.CloudTrackStatusDto
 import com.muify.app.debug.Diagnostics
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.AlbumIdentityMigration
@@ -87,16 +89,26 @@ internal data class SyncStateFile(
 
 /** Serializes the sync-state sidecar (Telegram + cloud cursors, watermarks and token). */
 internal fun encodeSyncStateJson(json: Json, data: AppData): String =
-    json.encodeToString(SyncStateFile.serializer(), SyncStateFile(telegram = data.telegram, cloud = data.cloud))
+    json.encodeToString(
+        SyncStateFile.serializer(),
+        SyncStateFile(telegram = data.telegram, cloud = data.cloud.migrated()),
+    )
 
 /**
  * Applies a saved sync-state sidecar to [data]. Malformed sidecars are ignored so a corrupt small
  * file can never prevent the library from loading; version changes do not reset cloud state.
+ * Legacy pending cloud download ids are migrated into [CloudArchiveState.pendingOfflineDownloadIds].
  */
 internal fun applySyncStateJson(json: Json, data: AppData, text: String): AppData {
-    val saved = runCatching { json.decodeFromString(SyncStateFile.serializer(), text) }.getOrNull() ?: return data
-    return data.copy(telegram = saved.telegram, cloud = saved.cloud)
+    val saved = decodeSyncStateJson(json, text) ?: return data
+    return applyDecodedSyncState(data, saved)
 }
+
+private fun decodeSyncStateJson(json: Json, text: String): SyncStateFile? =
+    runCatching { json.decodeFromString(SyncStateFile.serializer(), text) }.getOrNull()
+
+private fun applyDecodedSyncState(data: AppData, saved: SyncStateFile): AppData =
+    data.copy(telegram = saved.telegram, cloud = saved.cloud.migrated())
 
 /**
  * Single source of truth for the on-device music library.
@@ -158,15 +170,20 @@ class LibraryRepository(
         initialized = true
         scope.launch(io) {
             val rawLoaded = readLibraryFile()
-            val loaded = dedupeLibrary(rawLoaded)
-            var changed = loaded !== rawLoaded
+            val deduped = dedupeLibrary(rawLoaded)
+            var changed = deduped !== rawLoaded
+            val loaded = migrateCloudState(deduped)
+            if (loaded !== deduped) changed = true
             ensureDirs()
             val withPrunedFiles = pruneMissingFiles(loaded)
             if (withPrunedFiles !== loaded) changed = true
             // Sync metadata and recent-play history live in small sidecars so polling/sync state
             // and per-track play recording never rewrite the whole library. Existing libraries
             // without sidecars keep the values loaded from library.json.
-            val withSyncState = applySyncStateFile(withPrunedFiles)
+            val syncState = applySyncStateFile(withPrunedFiles)
+            if (syncState.migratedLegacyPending) changed = true
+            val withSyncState = migrateCloudState(syncState.data)
+            if (withSyncState !== syncState.data) changed = true
             val withRecent = applyRecentPlaysFile(withSyncState)
             // One-time canonical album identity migration (old libraries mixed Spotify/local ids).
             val migrated = AlbumIdentityMigration.migrate(withRecent)
@@ -335,10 +352,24 @@ class LibraryRepository(
         Unit
     }
 
-    private fun applySyncStateFile(data: AppData): AppData {
-        if (!syncStateFile.exists()) return data
-        val text = runCatching { syncStateFile.readText() }.getOrNull() ?: return data
-        return applySyncStateJson(json, data, text)
+    private data class SyncStateLoad(
+        val data: AppData,
+        val migratedLegacyPending: Boolean,
+    )
+
+    private fun applySyncStateFile(data: AppData): SyncStateLoad {
+        if (!syncStateFile.exists()) return SyncStateLoad(data, false)
+        val text = runCatching { syncStateFile.readText() }.getOrNull() ?: return SyncStateLoad(data, false)
+        val saved = decodeSyncStateJson(json, text) ?: return SyncStateLoad(data, false)
+        return SyncStateLoad(
+            data = applyDecodedSyncState(data, saved),
+            migratedLegacyPending = saved.cloud.pendingCloudTrackIds.isNotEmpty(),
+        )
+    }
+
+    private fun migrateCloudState(data: AppData): AppData {
+        val migrated = data.cloud.migrated()
+        return if (migrated == data.cloud) data else data.copy(cloud = migrated)
     }
 
     private fun applyRecentPlaysFile(data: AppData): AppData {
@@ -1522,7 +1553,7 @@ class LibraryRepository(
         // Persisted to the small sync-state sidecar; mergeCloudCatalog() still flushes the full
         // library when tracks actually change.
         mutate(persist = persist) { data ->
-            val updated = transform(data.cloud)
+            val updated = transform(data.cloud.migrated()).migrated()
             if (updated == data.cloud) data else data.copy(cloud = updated)
         }
     }
@@ -1544,8 +1575,9 @@ class LibraryRepository(
             val merged = CloudMerge.merge(current, catalog, mergeNow)
             report = merged.report
             val playlistChanged = merged.appData.playlists !== current.playlists
-            val nextCloud = transformCloud?.invoke(merged.appData.cloud)
-            val cloudChanged = nextCloud != null && nextCloud != merged.appData.cloud
+            val baseCloud = merged.appData.cloud.migrated()
+            val nextCloud = (transformCloud?.invoke(baseCloud) ?: baseCloud).migrated()
+            val cloudChanged = nextCloud != merged.appData.cloud
             changed = merged.report.hasChanges || playlistChanged || cloudChanged
             when {
                 !changed -> current
@@ -1557,6 +1589,26 @@ class LibraryRepository(
         // library.json or throw away derived caches on the UI thread.
         if (changed) flush()
         report
+    }
+
+    /**
+     * Applies `POST /v1/tracks/status` items to linked cloud tracks without a full manifest sync
+     * and persists when anything changed. A no-op unless the cloud archive is enabled with a
+     * saved token.
+     */
+    suspend fun applyCloudTrackStatuses(
+        statuses: List<CloudTrackStatusDto>,
+    ): CloudStatusApplyResult = withContext(io) {
+        var result = CloudStatusApplyResult(emptyList(), emptyList(), emptyList())
+        var changed = false
+        _data.update { current ->
+            val outcome = CloudMerge.applyCloudStatuses(current, statuses, current.cloud.enabled)
+            result = outcome.result
+            changed = outcome.data !== current
+            outcome.data
+        }
+        if (changed) flush()
+        result
     }
 
     /**

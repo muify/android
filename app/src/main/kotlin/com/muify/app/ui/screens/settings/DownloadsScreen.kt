@@ -122,7 +122,7 @@ fun DownloadsScreen(
     val hasAnyTask = activeTasks.isNotEmpty() || pausedTasks.isNotEmpty() ||
         failedTasks.isNotEmpty() || completedTasks.isNotEmpty()
     val queueControls = DownloadControlsState.from(downloads, torrents, smartDownloads.values)
-    val playableTracks = remember(library.tracks) { library.tracks.filter { vm.isTrackPlayable(it) } }
+    val playableTracks = remember(library.tracks) { library.tracks.filter { vm.hasLocalAudio(it) } }
 
     Column(
         modifier = Modifier
@@ -233,16 +233,12 @@ fun DownloadsScreen(
                     val track = library.track(task.trackId)
                     val playOnDevice: (() -> Unit)? = if (track != null) {
                         {
-                            if (vm.isTrackPlayable(track)) {
-                                vm.playTrackInContext(
-                                    track = track,
-                                    contextTracks = playableTracks,
-                                    contextName = "Downloads",
-                                    contextId = "downloaded",
-                                )
-                            } else {
-                                vm.smartDownloadTrack(track.id)
-                            }
+                            vm.activateTrack(
+                                track = track,
+                                contextTracks = playableTracks,
+                                contextName = "Downloads",
+                                contextId = "downloaded",
+                            )
                         }
                     } else {
                         null

@@ -212,6 +212,7 @@ data class CloudTrackAudioDto(
     val sizeBytes: Long = 0L,
     val contentType: String? = null,
     val bitrateKbps: Int? = null,
+    val sha256: String? = null,
     /** Relative URL such as `/v1/tracks/{id}/audio`; the app prepends the configured base URL. */
     val streamUrl: String? = null,
     val downloadedAt: Long? = null,
@@ -254,6 +255,31 @@ data class CloudEnqueueResultDto(
     val alreadyQueued: Int = 0,
     val alreadyAvailable: Int = 0,
     val total: Int = 0,
+)
+
+@Serializable
+data class CloudTrackStatusDto(
+    val id: String = "",
+    val found: Boolean = false,
+    val audioStatus: String = "none",
+    val audioAvailable: Boolean = false,
+    val streamUrl: String? = null,
+    val audioSha256: String? = null,
+    val audioSizeBytes: Long = 0L,
+    val audioContentType: String? = null,
+    val audioDownloadedAt: Long? = null,
+    val updatedAt: Long = 0L,
+)
+
+@Serializable
+data class CloudTrackStatusResponseDto(
+    val items: List<CloudTrackStatusDto> = emptyList(),
+    val serverTime: Long = 0L,
+)
+
+@Serializable
+private data class CloudTrackStatusRequestDto(
+    val ids: List<String> = emptyList(),
 )
 
 @Serializable
@@ -451,6 +477,26 @@ class CloudArchiveClient(
             .post("{}".toRequestBody(JSON_MEDIA_TYPE))
             .build()
         return requestJson(request, CloudEnqueueResultDto.serializer())
+    }
+
+    /**
+     * `POST /v1/tracks/status` — batch audio status + audio-scoped revision lookup (1..200 IDs
+     * per call, server-enforced). Unknown IDs come back as `{id, found: false}`.
+     */
+    suspend fun fetchTrackStatuses(
+        baseUrl: String,
+        token: String,
+        ids: List<String>,
+    ): CloudTrackStatusResponseDto {
+        val url = buildUrl(baseUrl, listOf("v1", "tracks", "status"))
+        val payload = json.encodeToString(
+            CloudTrackStatusRequestDto.serializer(),
+            CloudTrackStatusRequestDto(ids = ids),
+        )
+        val request = requestBuilder(url, token)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return requestJson(request, CloudTrackStatusResponseDto.serializer())
     }
 
     /**

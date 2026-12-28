@@ -15,6 +15,8 @@ class CloudSyncDefaultsTest {
         assertEquals(0L, cloud.lastCatalogSyncAt)
         assertEquals("", cloud.token)
         assertEquals("", cloud.baseUrl)
+        assertTrue(cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue(cloud.pendingOfflineDownloadIds.isEmpty())
         assertTrue(cloud.pendingCloudTrackIds.isEmpty())
     }
 

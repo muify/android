@@ -13,6 +13,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.muify.app.cloud.CloudPlayback
+import com.muify.app.cloud.CloudPlaybackSource
 import com.muify.app.data.LibraryRepository
 import com.muify.app.debug.Diagnostics
 import com.muify.app.model.RepeatMode
@@ -25,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -97,11 +100,45 @@ class PlaybackEngine(
     private val artworkEmbeddedUids = mutableSetOf<String>()
     private val artworkClaimedUids = mutableSetOf<String>()
 
+    // Bounded next-track streaming prefetch into the shared CloudStreamCache. Only runs while
+    // playback is active and the next queued entry is a cloud-streamed track; local-only
+    // playback never creates or touches the cache.
+    private val nextTrackPrefetcher = NextTrackPrefetcher(
+        context = context.applicationContext,
+        cacheProvider = { CloudStreamCache.get(context.applicationContext) },
+        tokenProvider = { repository.data.value.cloud.token },
+        scope = scope,
+        localAudioProvider = repository::audioFile,
+    )
+    private var lastPrefetchInputs: PrefetchInputs? = null
+
+    private data class PrefetchInputs(
+        val currentUid: String?,
+        val currentTrackId: String?,
+        val nextUid: String?,
+        val nextTrackId: String?,
+        val nextTrack: Track?,
+        val cloudEnabled: Boolean,
+        val cloudBaseUrl: String,
+        val cloudToken: String,
+        val enabled: Boolean,
+    ) {
+        // Never include the cloud token in a toString that could reach logs.
+        override fun toString(): String =
+            "PrefetchInputs(currentUid=$currentUid, currentTrackId=$currentTrackId, " +
+                "nextUid=$nextUid, nextTrackId=$nextTrackId, cloudEnabled=$cloudEnabled, enabled=$enabled)"
+    }
+
     fun connect() {
         if (controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
+        // Cloud state (token/baseUrl/availability) can change while a queue is playing; refresh
+        // the prefetch target from the repository data flow as well as from player callbacks.
+        scope.launch(main) {
+            repository.data.collect { updateNextPrefetch() }
+        }
         future.addListener(
             {
                 runCatching { future.get() }
@@ -499,7 +536,16 @@ class PlaybackEngine(
 
     private fun buildMediaItem(entry: QueueEntry, artworkBytes: ByteArray? = null): MediaItem? {
         val track = trackFor(entry) ?: return null
-        val file = repository.audioFile(track)?.takeIf { it.exists() } ?: return null
+        val source = CloudPlayback.resolveSource(
+            track,
+            repository.audioFile(track),
+            repository.data.value.cloud,
+        )
+        val uri = when (source) {
+            is CloudPlaybackSource.Local -> Uri.fromFile(source.file)
+            is CloudPlaybackSource.Stream -> Uri.parse(source.url)
+            CloudPlaybackSource.Unplayable -> return null
+        }
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artistLine)
@@ -516,11 +562,16 @@ class PlaybackEngine(
         track.albumTitle.takeIf { it.isNotBlank() }?.let { metadataBuilder.setAlbumTitle(it) }
         if (track.trackNumber > 0) metadataBuilder.setTrackNumber(track.trackNumber)
         if (!track.genre.isNullOrBlank()) metadataBuilder.setGenre(track.genre)
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(entry.uid)
-            .setUri(Uri.fromFile(file))
+            .setUri(uri)
             .setMediaMetadata(metadataBuilder.build())
-            .build()
+        if (source is CloudPlaybackSource.Stream) {
+            // Stable per-revision key so CacheDataSource reuses cached bytes across replays and
+            // never serves stale audio after the cloud revision changes.
+            builder.setCustomCacheKey(source.cacheKey)
+        }
+        return builder.build()
     }
 
     /**
@@ -590,8 +641,11 @@ class PlaybackEngine(
 
     private fun isPlayable(track: Track): Boolean {
         val resolved = repository.data.value.track(track.id) ?: track
-        val file = repository.audioFile(resolved) ?: return false
-        return file.exists() && file.length() > 0
+        return CloudPlayback.resolveSource(
+            resolved,
+            repository.audioFile(resolved),
+            repository.data.value.cloud,
+        ) != CloudPlaybackSource.Unplayable
     }
 
     private fun isPlayable(trackId: String): Boolean = repository.data.value.track(trackId)?.let(::isPlayable) == true
@@ -649,12 +703,64 @@ class PlaybackEngine(
         if (_position.value != next) _position.value = next
     }
 
+    /**
+     * Keeps the bounded next-track prefetch aligned with the current queue/player/cloud state.
+     * Runs from [publish] (which follows every queue mutation, repeat/shuffle, transition and
+     * play/pause change) and from the repository data collector. Signature dedupe avoids
+     * recomputing or consulting the cache when nothing relevant changed.
+     */
+    private fun updateNextPrefetch() {
+        val c = controller
+        if (c == null) {
+            lastPrefetchInputs = null
+            nextTrackPrefetcher.cancel()
+            return
+        }
+        val data = repository.data.value
+        val cloud = data.cloud
+        val currentEntry = snapshot.currentEntry
+        val nextEntry = nextQueuedEntry(snapshot, snapshot.repeatMode)
+        val nextTrack = nextEntry?.let { trackFor(it) }
+        val active = currentEntry != null &&
+            (c.playWhenReady || c.isPlaying) &&
+            c.playbackState != Player.STATE_IDLE &&
+            c.playbackState != Player.STATE_ENDED
+        val inputs = PrefetchInputs(
+            currentUid = currentEntry?.uid,
+            currentTrackId = currentEntry?.trackId,
+            nextUid = nextEntry?.uid,
+            nextTrackId = nextTrack?.id,
+            nextTrack = nextTrack,
+            cloudEnabled = cloud.enabled,
+            cloudBaseUrl = cloud.baseUrl,
+            cloudToken = cloud.token,
+            enabled = active,
+        )
+        if (inputs == lastPrefetchInputs) return
+        // Only remember the inputs after update() returns, so an unexpected failure never
+        // permanently dedupes a target and skips later updates.
+        runCatching {
+            nextTrackPrefetcher.update(
+                nextEntry = nextEntry,
+                nextTrack = nextTrack,
+                cloud = cloud,
+                enabled = active,
+                currentTrackId = currentEntry?.trackId,
+            )
+        }.onSuccess {
+            lastPrefetchInputs = inputs
+        }.onFailure {
+            lastPrefetchInputs = null
+        }
+    }
+
     private fun publish() {
         val c = controller
         if (c == null) {
             _state.value = PlayerState(connected = false)
             if (_position.value != PlaybackPosition()) _position.value = PlaybackPosition()
             stopTicker()
+            updateNextPrefetch()
             return
         }
         val currentIndex = snapshot.currentIndex
@@ -683,6 +789,7 @@ class PlaybackEngine(
         }
         syncArtwork(currentIndex, currentEntry)
         updateTicker()
+        updateNextPrefetch()
     }
 
     private fun persist() {
@@ -701,6 +808,10 @@ class PlaybackEngine(
             )
             publish()
             persist()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            publish()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {

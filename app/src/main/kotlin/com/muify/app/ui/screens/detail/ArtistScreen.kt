@@ -129,6 +129,7 @@ fun ArtistScreen(
     val player by vm.player.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
+    val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
 
     val artist = remember(library.tracks, library.artistProfiles, artistId) {
@@ -178,10 +179,10 @@ fun ArtistScreen(
     }
 
     // Playable tracks first, then most recently added; stable title tiebreak.
-    val sortedTracks = remember(artistTracks) {
+    val sortedTracks = remember(artistTracks, library.cloud) {
         val playableIds = artistTracks
             .asSequence()
-            .filter { vm.isTrackPlayable(it) }
+            .filter { vm.canPlay(it) }
             .map { it.id }
             .toSet()
         artistTracks.sortedWith(
@@ -192,11 +193,11 @@ fun ArtistScreen(
     }
     var showAll by remember(artistId) { mutableStateOf(false) }
     val visibleTracks = if (showAll) sortedTracks else sortedTracks.take(5)
-    val smartCandidates = remember(sortedTracks, library.tracks) {
-        sortedTracks.filter { !vm.isTrackPlayable(it) }
+    val downloadCandidates = remember(sortedTracks, library.tracks) {
+        sortedTracks.filter { !vm.hasLocalAudio(it) }
     }
-    val onSmartDownload: (() -> Unit)? = if (smartCandidates.size in 1..MAX_SMART_BATCH) {
-        { vm.smartDownloadTracks(smartCandidates) }
+    val onSmartDownload: (() -> Unit)? = if (downloadCandidates.size in 1..MAX_SMART_BATCH) {
+        { vm.downloadTracksForOffline(downloadCandidates) }
     } else {
         null
     }
@@ -410,11 +411,12 @@ fun ArtistScreen(
                     MuifyTrackRow(
                         track = track,
                         onClick = {
-                            if (vm.isTrackPlayable(track)) {
-                                vm.playTrackInContext(track, sortedTracks, artist.name, contextId)
-                            } else {
-                                vm.smartDownloadTrack(track.id)
-                            }
+                            vm.activateTrack(
+                                track = track,
+                                contextTracks = sortedTracks,
+                                contextName = artist.name,
+                                contextId = contextId,
+                            )
                         },
                         onMoreClick = { overlays.openTrackMenu(track) },
                         onLongClick = { overlays.openTrackMenu(track) },
@@ -422,7 +424,8 @@ fun ArtistScreen(
                         isPlaying = player.isPlaying,
                         download = downloadsByTrackId[track.id],
                         smartDownload = smartDownloads[track.id],
-                        onDownloadClick = { vm.smartDownloadTrack(track.id) },
+                        cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
+                        cloudProgress = cloudOfflineStates.value[track.id]?.progress,
                     )
                 }
                 if (sortedTracks.size > 5) {

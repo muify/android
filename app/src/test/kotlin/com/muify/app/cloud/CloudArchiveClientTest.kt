@@ -341,6 +341,114 @@ class CloudArchiveClientTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Batch track status
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `fetchTrackStatuses posts the id batch and parses found and unknown items`() = runBlocking {
+        val body = """
+            {
+              "items": [
+                {"id":"tr-0123456789abcdef","found":true,"audioStatus":"available","audioAvailable":true,
+                 "streamUrl":"/v1/tracks/tr-0123456789abcdef/audio",
+                 "audioSha256":"a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8091",
+                 "audioSizeBytes":23870762,"audioContentType":"audio/flac",
+                 "audioDownloadedAt":1735299000000,"updatedAt":1735300000000},
+                {"id":"tr-ffffffffffffffff","found":false}
+              ],
+              "serverTime": 1735300000000
+            }
+        """.trimIndent()
+        val (api, requests) = client { request -> json(request, 200, body) }
+        val response = api.fetchTrackStatuses(
+            baseUrl,
+            token,
+            listOf("tr-0123456789abcdef", "tr-ffffffffffffffff"),
+        )
+        val request = requests.single()
+        assertEquals("POST", request.method)
+        assertEquals("https://cloud.example/v1/tracks/status", request.url.toString())
+        assertEquals("Bearer $token", request.header("Authorization"))
+        assertEquals("application/json; charset=utf-8", request.body?.contentType().toString())
+        val buffer = okio.Buffer()
+        request.body!!.writeTo(buffer)
+        assertEquals("""{"ids":["tr-0123456789abcdef","tr-ffffffffffffffff"]}""", buffer.readUtf8())
+
+        assertEquals(1_735_300_000_000L, response.serverTime)
+        assertEquals(2, response.items.size)
+        val found = response.items[0]
+        assertEquals("tr-0123456789abcdef", found.id)
+        assertTrue(found.found)
+        assertEquals("available", found.audioStatus)
+        assertTrue(found.audioAvailable)
+        assertEquals("/v1/tracks/tr-0123456789abcdef/audio", found.streamUrl)
+        assertEquals("a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8091", found.audioSha256)
+        assertEquals(23_870_762L, found.audioSizeBytes)
+        assertEquals("audio/flac", found.audioContentType)
+        assertEquals(1_735_299_000_000L, found.audioDownloadedAt)
+        assertEquals(1_735_300_000_000L, found.updatedAt)
+
+        val missing = response.items[1]
+        assertEquals("tr-ffffffffffffffff", missing.id)
+        assertFalse(missing.found)
+        assertEquals("none", missing.audioStatus)
+        assertFalse(missing.audioAvailable)
+        assertNull(missing.streamUrl)
+        assertNull(missing.audioSha256)
+        assertEquals(0L, missing.audioSizeBytes)
+        assertNull(missing.audioContentType)
+        assertNull(missing.audioDownloadedAt)
+        assertEquals(0L, missing.updatedAt)
+    }
+
+    @Test
+    fun `fetchTrackStatuses parses unavailable audio with nullable revision fields`() = runBlocking {
+        val body = """
+            {"items":[
+              {"id":"tr-aaaaaaaaaaaaaaaa","found":true,"audioStatus":"queued","audioAvailable":false,
+               "streamUrl":null,"audioSha256":null,"audioSizeBytes":0,"audioContentType":null,
+               "audioDownloadedAt":null,"updatedAt":1735300000123}
+            ],"serverTime":1735300000456}
+        """.trimIndent()
+        val (api, _) = client { request -> json(request, 200, body) }
+        val item = api.fetchTrackStatuses(baseUrl, token, listOf("tr-aaaaaaaaaaaaaaaa")).items.single()
+        assertTrue(item.found)
+        assertEquals("queued", item.audioStatus)
+        assertFalse(item.audioAvailable)
+        assertNull(item.streamUrl)
+        assertNull(item.audioSha256)
+        assertEquals(0L, item.audioSizeBytes)
+        assertNull(item.audioContentType)
+        assertNull(item.audioDownloadedAt)
+        assertEquals(1_735_300_000_123L, item.updatedAt)
+    }
+
+    @Test
+    fun `fetchTrackStatuses maps 401 and 500 to CloudApiException without leaking the token`() = runBlocking {
+        val (unauthorizedApi, _) = client { request ->
+            json(request, 401, """{"error":{"code":"unauthorized","message":"invalid token"}}""")
+        }
+        val unauthorized = expectApiError {
+            unauthorizedApi.fetchTrackStatuses(baseUrl, token, listOf("tr-1"))
+        }
+        assertEquals(401, unauthorized.statusCode)
+        assertEquals("unauthorized", unauthorized.errorCode)
+        assertTrue(unauthorized.message!!.contains("token", ignoreCase = true))
+        assertFalse(unauthorized.message!!.contains(token))
+
+        val (serverErrorApi, _) = client { request ->
+            json(request, 500, """{"error":{"code":"internal","message":"boom"}}""")
+        }
+        val serverError = expectApiError {
+            serverErrorApi.fetchTrackStatuses(baseUrl, token, listOf("tr-1"))
+        }
+        assertEquals(500, serverError.statusCode)
+        assertEquals("internal", serverError.errorCode)
+        assertTrue(serverError.message!!.contains("HTTP 500"))
+        assertFalse(serverError.message!!.contains(token))
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Errors
     // ---------------------------------------------------------------------------------------------
 

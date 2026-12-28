@@ -143,7 +143,8 @@ fun TrackMenuSheet(
     val track = library.track(target.track.id) ?: target.track
     var showInfo by remember(track.id) { mutableStateOf(false) }
 
-    val playable = vm.isTrackPlayable(track)
+    val playable = vm.canPlay(track)
+    val localAudio = vm.hasLocalAudio(track)
     val hasAudio = track.hasAudio
     val isLiked = library.likedPlaylist?.trackIds?.contains(track.id) == true
 
@@ -211,7 +212,7 @@ fun TrackMenuSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!playable) {
+                    if (!localAudio) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "Not on this device",
@@ -238,6 +239,21 @@ fun TrackMenuSheet(
                     label = "Add to queue",
                     onClick = {
                         vm.addToQueue(track)
+                        onDismiss()
+                    },
+                )
+            }
+            if (!localAudio) {
+                SheetRow(
+                    icon = Icons.Rounded.Download,
+                    label = "Download",
+                    subtitle = if (!track.cloudTrackId.isNullOrBlank()) {
+                        "Save an offline copy — queues it in the cloud first if needed"
+                    } else {
+                        "Save an offline copy to this device"
+                    },
+                    onClick = {
+                        vm.downloadTrackForOffline(track)
                         onDismiss()
                     },
                 )
@@ -439,7 +455,7 @@ fun TrackMenuSheet(
                 onClick = { showInfo = !showInfo },
             )
             if (showInfo) {
-                TrackInfoBlock(track = track, playable = playable)
+                TrackInfoBlock(track = track, playable = localAudio)
             }
         }
     }
@@ -1031,7 +1047,7 @@ fun EntityMenuSheet(
     val editable = playlist.isEditable && !playlist.isLiked && playlist.id != MuifyIds.LIKED_PLAYLIST
     val tracks = remember(playlist.trackIds, library.tracks) { library.tracksFor(playlist) }
     val downloadableTracks = remember(tracks) {
-        tracks.filter { !it.downloadUrl.isNullOrBlank() && !vm.isTrackPlayable(it) }
+        tracks.filter { !vm.hasLocalAudio(it) }
     }
     val isPinned = playlist.pinned
 
@@ -1094,7 +1110,7 @@ fun EntityMenuSheet(
                         label = "Download all",
                         subtitle = "${downloadableTracks.size} ${if (downloadableTracks.size == 1) "track" else "tracks"} not on this device",
                         onClick = {
-                            vm.downloadTracks(downloadableTracks, "Internet Archive")
+                            vm.downloadTracksForOffline(downloadableTracks)
                             onDismiss()
                         },
                     )

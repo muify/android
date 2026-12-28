@@ -137,11 +137,11 @@ fun HomeScreen(
     val feedCardSlots = if (expanded) 2 else 1
 
     val tracks = library.tracks
-    val playableTrackIds = remember(tracks) {
-        // Tracks without an attached audio path can never be playable, so skip the ViewModel
-        // lookup (which scans the library) for metadata-only entries.
+    val playableTrackIds = remember(tracks, library.cloud) {
+        // Local files and cloud-stream-ready tracks both count as playable; canPlay is cheap
+        // (blank audioPath + streamability check) and scans no library.
         tracks
-            .filter { track -> track.hasAudio && vm.isTrackPlayable(track) }
+            .filter { track -> vm.canPlay(track) }
             .mapTo(HashSet()) { track -> track.id }
     }
     val tracksById = remember(tracks) { tracks.associateBy { it.id } }

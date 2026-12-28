@@ -52,6 +52,43 @@ class CloudTrackMappingTest {
     }
 
     @Test
+    fun `cloud detail maps audio status and revision fields`() {
+        val detailed = CloudTrackDto(
+            id = "tr-0123456789abcdef",
+            title = "In June",
+            audio = CloudTrackAudioDto(
+                status = "available",
+                streamUrl = "/v1/tracks/tr-0123456789abcdef/audio",
+                sha256 = "abc123",
+                sizeBytes = 23_870_762L,
+                downloadedAt = 1_735_299_000_000L,
+                contentType = "audio/flac",
+            ),
+            updatedAt = 123L,
+        )
+        val track = detailed.toLibraryTrack()
+        assertEquals("available", track.cloudAudioStatus)
+        assertTrue(track.cloudAudioAvailable)
+        assertEquals("abc123", track.cloudSha256)
+        assertEquals(23_870_762L, track.cloudSizeBytes)
+        assertEquals(1_735_299_000_000L, track.cloudDownloadedAt)
+        assertEquals("audio/flac", track.cloudContentType)
+        assertEquals(123L, track.cloudUpdatedAt)
+    }
+
+    @Test
+    fun `queued cloud detail maps queued status as unavailable`() {
+        val queued = CloudTrackDto(
+            id = "tr-0123456789abcdef",
+            title = "In June",
+            audio = CloudTrackAudioDto(status = "queued"),
+        )
+        val track = queued.toLibraryTrack()
+        assertEquals("queued", track.cloudAudioStatus)
+        assertFalse(track.cloudAudioAvailable)
+    }
+
+    @Test
     fun `missing artists and album metadata get safe placeholders`() {
         val sparse = CloudTrackDto(
             id = "tr-ffffffffffffffff",

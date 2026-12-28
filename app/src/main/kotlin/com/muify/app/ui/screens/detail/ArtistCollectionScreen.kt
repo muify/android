@@ -58,6 +58,7 @@ fun ArtistCollectionScreen(
     val player by vm.player.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
+    val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
 
     val isLiked = kind == ARTIST_COLLECTION_LIKED
@@ -197,11 +198,12 @@ fun ArtistCollectionScreen(
                     MuifyTrackRow(
                         track = track,
                         onClick = {
-                            if (vm.isTrackPlayable(track)) {
-                                vm.playTrackInContext(track, tracks, contextName, contextId)
-                            } else {
-                                vm.smartDownloadTrack(track.id)
-                            }
+                            vm.activateTrack(
+                                track = track,
+                                contextTracks = tracks,
+                                contextName = contextName,
+                                contextId = contextId,
+                            )
                         },
                         onMoreClick = { overlays.openTrackMenu(track) },
                         onLongClick = { overlays.openTrackMenu(track) },
@@ -209,7 +211,8 @@ fun ArtistCollectionScreen(
                         isPlaying = player.isPlaying,
                         download = downloadsByTrackId[track.id],
                         smartDownload = smartDownloads[track.id],
-                        onDownloadClick = { vm.smartDownloadTrack(track.id) },
+                        cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
+                        cloudProgress = cloudOfflineStates.value[track.id]?.progress,
                     )
                 }
             }

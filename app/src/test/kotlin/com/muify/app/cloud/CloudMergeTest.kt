@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +82,11 @@ class CloudMergeTest {
         discNumber: Int = 1,
         isrc: String? = null,
         audioAvailable: Boolean = false,
+        audioStatus: String? = null,
+        audioSha256: String? = null,
+        audioSizeBytes: Long = 0L,
+        audioDownloadedAt: Long? = null,
+        audioContentType: String? = null,
         updatedAt: Long = 300L,
     ) = CloudTrackDto(
         id = id,
@@ -93,8 +99,12 @@ class CloudMergeTest {
         discNumber = discNumber,
         isrc = isrc,
         audio = CloudTrackAudioDto(
-            status = if (audioAvailable) "available" else "none",
+            status = audioStatus ?: if (audioAvailable) "available" else "none",
             streamUrl = if (audioAvailable) "/v1/tracks/$id/audio" else null,
+            sha256 = audioSha256,
+            sizeBytes = audioSizeBytes,
+            downloadedAt = audioDownloadedAt,
+            contentType = audioContentType,
         ),
         updatedAt = updatedAt,
     )
@@ -665,6 +675,139 @@ class CloudMergeTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Cloud audio status and revision fields
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `merging a queued new cloud track sets status queued and audio unavailable`() {
+        val catalog = CloudCatalog(
+            tracks = listOf(
+                cloudTrack(
+                    leaveNoTraceCloudTrackId,
+                    anathemaCloudArtistId,
+                    alt4CloudAlbumId,
+                    "Leave No Trace",
+                    listOf("Anathema"),
+                    audioStatus = "queued",
+                    audioAvailable = false,
+                    updatedAt = 777L,
+                ),
+            ),
+        )
+        val merged = CloudMerge.merge(AppData(), catalog, now = 1_000L).appData.tracks.single()
+        assertEquals("queued", merged.cloudAudioStatus)
+        assertFalse(merged.cloudAudioAvailable)
+        assertNull(merged.cloudSha256)
+        assertEquals(0L, merged.cloudSizeBytes)
+        assertEquals(0L, merged.cloudDownloadedAt)
+        assertNull(merged.cloudContentType)
+        assertEquals(777L, merged.cloudUpdatedAt)
+    }
+
+    @Test
+    fun `merging a queued cloud track clears previous availability on an existing track`() {
+        val local = localTrack().copy(
+            cloudTrackId = leaveNoTraceCloudTrackId,
+            cloudAudioAvailable = true,
+            cloudAudioStatus = "available",
+            cloudSha256 = "old-sha",
+            cloudSizeBytes = 1_234L,
+            cloudDownloadedAt = 50L,
+            cloudContentType = "audio/mpeg",
+            cloudUpdatedAt = 300L,
+        )
+        val catalog = CloudCatalog(
+            tracks = listOf(
+                cloudTrack(
+                    leaveNoTraceCloudTrackId,
+                    anathemaCloudArtistId,
+                    null,
+                    "Leave No Trace",
+                    listOf("Anathema"),
+                    audioStatus = "queued",
+                    audioAvailable = false,
+                    updatedAt = 900L,
+                ),
+            ),
+        )
+        val merged = CloudMerge.merge(AppData(tracks = listOf(local)), catalog, now = 1_000L)
+            .appData.tracks.single()
+        assertEquals("loc-1", merged.id)
+        assertEquals("queued", merged.cloudAudioStatus)
+        assertFalse(merged.cloudAudioAvailable)
+        assertNull(merged.cloudSha256)
+        assertEquals(0L, merged.cloudSizeBytes)
+        assertEquals(0L, merged.cloudDownloadedAt)
+        assertNull(merged.cloudContentType)
+        assertEquals(900L, merged.cloudUpdatedAt)
+        assertEquals("audio/loc-1.mp3", merged.audioPath)
+    }
+
+    @Test
+    fun `merging an available cloud track maps audio revision fields onto a new track`() {
+        val sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        val catalog = CloudCatalog(
+            tracks = listOf(
+                cloudTrack(
+                    leaveNoTraceCloudTrackId,
+                    anathemaCloudArtistId,
+                    alt4CloudAlbumId,
+                    "Leave No Trace",
+                    listOf("Anathema"),
+                    audioAvailable = true,
+                    audioSha256 = sha,
+                    audioSizeBytes = 23_870_762L,
+                    audioDownloadedAt = 1_735_299_000_000L,
+                    audioContentType = "audio/flac",
+                    updatedAt = 450L,
+                ),
+            ),
+        )
+        val merged = CloudMerge.merge(AppData(), catalog, now = 1_000L).appData.tracks.single()
+        assertEquals("available", merged.cloudAudioStatus)
+        assertTrue(merged.cloudAudioAvailable)
+        assertEquals(sha, merged.cloudSha256)
+        assertEquals(23_870_762L, merged.cloudSizeBytes)
+        assertEquals(1_735_299_000_000L, merged.cloudDownloadedAt)
+        assertEquals("audio/flac", merged.cloudContentType)
+        assertEquals(450L, merged.cloudUpdatedAt)
+    }
+
+    @Test
+    fun `merging an available cloud track maps audio revision fields onto an existing track`() {
+        val sha = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        val local = localTrack().copy(cloudTrackId = leaveNoTraceCloudTrackId)
+        val catalog = CloudCatalog(
+            tracks = listOf(
+                cloudTrack(
+                    leaveNoTraceCloudTrackId,
+                    anathemaCloudArtistId,
+                    null,
+                    "Leave No Trace",
+                    listOf("Anathema"),
+                    audioAvailable = true,
+                    audioSha256 = sha,
+                    audioSizeBytes = 4_194_304L,
+                    audioDownloadedAt = 1_735_299_111_000L,
+                    audioContentType = "audio/mp4",
+                    updatedAt = 451L,
+                ),
+            ),
+        )
+        val merged = CloudMerge.merge(AppData(tracks = listOf(local)), catalog, now = 1_000L)
+            .appData.tracks.single()
+        assertEquals("loc-1", merged.id)
+        assertEquals("available", merged.cloudAudioStatus)
+        assertTrue(merged.cloudAudioAvailable)
+        assertEquals(sha, merged.cloudSha256)
+        assertEquals(4_194_304L, merged.cloudSizeBytes)
+        assertEquals(1_735_299_111_000L, merged.cloudDownloadedAt)
+        assertEquals("audio/mp4", merged.cloudContentType)
+        assertEquals(451L, merged.cloudUpdatedAt)
+        assertEquals("audio/loc-1.mp3", merged.audioPath)
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Persistence backward compatibility
     // ---------------------------------------------------------------------------------------------
 
@@ -688,11 +831,19 @@ class CloudMergeTest {
         assertTrue(data.cloud.enabled)
         assertEquals(0L, data.cloud.lastCatalogSyncAt)
         assertTrue(data.cloud.lastStats.isEmpty)
+        assertTrue(data.cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue(data.cloud.pendingOfflineDownloadIds.isEmpty())
+        assertTrue(data.cloud.pendingCloudTrackIds.isEmpty())
         val track = data.tracks.single()
         assertNull(track.cloudTrackId)
         assertFalse(track.cloudAudioAvailable)
         assertFalse(track.cloudSource)
         assertEquals(0L, track.cloudUpdatedAt)
+        assertEquals("", track.cloudAudioStatus)
+        assertNull(track.cloudSha256)
+        assertEquals(0L, track.cloudSizeBytes)
+        assertEquals(0L, track.cloudDownloadedAt)
+        assertNull(track.cloudContentType)
         assertNotNull(track.audioPath)
     }
 
@@ -716,6 +867,8 @@ class CloudMergeTest {
                 metadataPercent = 75.0,
             ),
             cloudTracksImported = 10,
+            pendingStatusTrackIds = listOf("tr-queued"),
+            pendingOfflineDownloadIds = listOf("loc-1"),
         )
         val track = localTrack().copy(
             cloudTrackId = leaveNoTraceCloudTrackId,
@@ -724,6 +877,11 @@ class CloudMergeTest {
             cloudAudioAvailable = true,
             cloudUpdatedAt = 300L,
             cloudSource = true,
+            cloudAudioStatus = "available",
+            cloudSha256 = "abc123",
+            cloudSizeBytes = 4_096L,
+            cloudDownloadedAt = 1_700_000_000_000L,
+            cloudContentType = "audio/flac",
         )
         val original = AppData(tracks = listOf(track), cloud = cloud, seeded = true)
         val encoded = json.encodeToString(original)
@@ -732,7 +890,223 @@ class CloudMergeTest {
         assertEquals(original, decoded)
         assertEquals(cloud, decoded.cloud)
         assertEquals(40.0, decoded.cloud.lastStats.audioPercent, 0.001)
-        assertEquals(leaveNoTraceCloudTrackId, decoded.tracks.single().cloudTrackId)
-        assertTrue(decoded.tracks.single().cloudSource)
+        assertEquals(listOf("tr-queued"), decoded.cloud.pendingStatusTrackIds)
+        assertEquals(listOf("loc-1"), decoded.cloud.pendingOfflineDownloadIds)
+        val decodedTrack = decoded.tracks.single()
+        assertEquals(leaveNoTraceCloudTrackId, decodedTrack.cloudTrackId)
+        assertTrue(decodedTrack.cloudSource)
+        assertEquals("available", decodedTrack.cloudAudioStatus)
+        assertEquals("abc123", decodedTrack.cloudSha256)
+        assertEquals(4_096L, decodedTrack.cloudSizeBytes)
+        assertEquals(1_700_000_000_000L, decodedTrack.cloudDownloadedAt)
+        assertEquals("audio/flac", decodedTrack.cloudContentType)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Status apply (POST /v1/tracks/status)
+    // ---------------------------------------------------------------------------------------------
+
+    private fun linkedTrack(
+        id: String = "loc-1",
+        cloudTrackId: String? = leaveNoTraceCloudTrackId,
+        cloudAudioStatus: String = "queued",
+        cloudAudioAvailable: Boolean = false,
+        cloudUpdatedAt: Long = 100L,
+    ) = localTrack(id = id).copy(
+        cloudTrackId = cloudTrackId,
+        cloudAudioStatus = cloudAudioStatus,
+        cloudAudioAvailable = cloudAudioAvailable,
+        cloudUpdatedAt = cloudUpdatedAt,
+    )
+
+    @Test
+    fun `applyCloudStatus available flips availability and stores revision fields`() {
+        val track = linkedTrack()
+        val status = CloudTrackStatusDto(
+            id = leaveNoTraceCloudTrackId,
+            found = true,
+            audioStatus = "available",
+            audioAvailable = true,
+            streamUrl = "/v1/tracks/$leaveNoTraceCloudTrackId/audio",
+            audioSha256 = "deadbeef",
+            audioSizeBytes = 4_194_304L,
+            audioContentType = "audio/flac",
+            audioDownloadedAt = 1_735_299_111_000L,
+            updatedAt = 900L,
+        )
+        val updated = CloudMerge.applyCloudStatus(track, status, cloudEnabled = true)
+        assertTrue(updated.cloudAudioAvailable)
+        assertEquals("available", updated.cloudAudioStatus)
+        assertEquals(900L, updated.cloudUpdatedAt)
+        assertEquals("deadbeef", updated.cloudSha256)
+        assertEquals(4_194_304L, updated.cloudSizeBytes)
+        assertEquals(1_735_299_111_000L, updated.cloudDownloadedAt)
+        assertEquals("audio/flac", updated.cloudContentType)
+        // Only the cloud fields change; unrelated metadata and local audio are preserved.
+        assertEquals(
+            track.copy(
+                cloudAudioAvailable = true,
+                cloudAudioStatus = "available",
+                cloudUpdatedAt = 900L,
+                cloudSha256 = "deadbeef",
+                cloudSizeBytes = 4_194_304L,
+                cloudDownloadedAt = 1_735_299_111_000L,
+                cloudContentType = "audio/flac",
+            ),
+            updated,
+        )
+    }
+
+    @Test
+    fun `applyCloudStatus available status implies availability even when flag is false`() {
+        val track = linkedTrack()
+        val status = CloudTrackStatusDto(
+            id = leaveNoTraceCloudTrackId,
+            found = true,
+            audioStatus = "available",
+            audioAvailable = false,
+            updatedAt = 500L,
+        )
+        val updated = CloudMerge.applyCloudStatus(track, status, cloudEnabled = true)
+        assertTrue(updated.cloudAudioAvailable)
+        assertEquals("available", updated.cloudAudioStatus)
+    }
+
+    @Test
+    fun `applyCloudStatus queued downloading and failed keep track unavailable`() {
+        for (audioStatus in listOf("queued", "downloading", "failed", "needs_source")) {
+            val track = linkedTrack(cloudAudioAvailable = true, cloudAudioStatus = "available")
+            val status = CloudTrackStatusDto(
+                id = leaveNoTraceCloudTrackId,
+                found = true,
+                audioStatus = audioStatus,
+                audioAvailable = false,
+                updatedAt = 700L,
+            )
+            val updated = CloudMerge.applyCloudStatus(track, status, cloudEnabled = true)
+            assertFalse("$audioStatus must not be available", updated.cloudAudioAvailable)
+            assertEquals(audioStatus, updated.cloudAudioStatus)
+            assertEquals(700L, updated.cloudUpdatedAt)
+        }
+    }
+
+    @Test
+    fun `applyCloudStatus treats none and found false as failed terminal states`() {
+        val track = linkedTrack(
+            cloudAudioAvailable = true,
+            cloudAudioStatus = "available",
+        ).copy(
+            cloudSha256 = "oldsha",
+            cloudSizeBytes = 999L,
+            cloudDownloadedAt = 123L,
+            cloudContentType = "audio/flac",
+        )
+        val none = CloudMerge.applyCloudStatus(
+            track,
+            CloudTrackStatusDto(
+                id = leaveNoTraceCloudTrackId,
+                found = true,
+                audioStatus = "none",
+                audioAvailable = false,
+                updatedAt = 700L,
+            ),
+            cloudEnabled = true,
+        )
+        assertFalse(none.cloudAudioAvailable)
+        assertEquals("failed", none.cloudAudioStatus)
+        assertEquals(700L, none.cloudUpdatedAt)
+        assertNull(none.cloudSha256)
+        assertEquals(0L, none.cloudSizeBytes)
+        assertEquals(0L, none.cloudDownloadedAt)
+        assertNull(none.cloudContentType)
+
+        val notFound = CloudMerge.applyCloudStatus(
+            track,
+            CloudTrackStatusDto(
+                id = leaveNoTraceCloudTrackId,
+                found = false,
+                audioStatus = "none",
+                audioAvailable = false,
+                updatedAt = 800L,
+            ),
+            cloudEnabled = true,
+        )
+        assertFalse(notFound.cloudAudioAvailable)
+        assertEquals("failed", notFound.cloudAudioStatus)
+        assertEquals(800L, notFound.cloudUpdatedAt)
+        assertNull(notFound.cloudSha256)
+        assertEquals(0L, notFound.cloudSizeBytes)
+        assertEquals(0L, notFound.cloudDownloadedAt)
+        assertNull(notFound.cloudContentType)
+    }
+
+    @Test
+    fun `applyCloudStatus ignores unlinked disabled and mismatched statuses`() {
+        val status = CloudTrackStatusDto(
+            id = leaveNoTraceCloudTrackId,
+            found = true,
+            audioStatus = "available",
+            audioAvailable = true,
+            audioSha256 = "deadbeef",
+            audioSizeBytes = 123L,
+            updatedAt = 900L,
+        )
+        val unlinked = linkedTrack(cloudTrackId = null)
+        assertSame(unlinked, CloudMerge.applyCloudStatus(unlinked, status, cloudEnabled = true))
+        val blankLink = linkedTrack(cloudTrackId = "  ")
+        assertSame(blankLink, CloudMerge.applyCloudStatus(blankLink, status, cloudEnabled = true))
+        val linked = linkedTrack()
+        assertSame(linked, CloudMerge.applyCloudStatus(linked, status, cloudEnabled = false))
+        assertSame(
+            linked,
+            CloudMerge.applyCloudStatus(linked, status.copy(id = "tr-other"), cloudEnabled = true),
+        )
+    }
+
+    @Test
+    fun `applyCloudStatus keeps newer local cloudUpdatedAt and returns same track when unchanged`() {
+        val track = linkedTrack(cloudUpdatedAt = 2_000L, cloudAudioStatus = "queued", cloudAudioAvailable = false)
+        val older = CloudTrackStatusDto(
+            id = leaveNoTraceCloudTrackId,
+            found = true,
+            audioStatus = "queued",
+            audioAvailable = false,
+            updatedAt = 1_000L,
+        )
+        val updated = CloudMerge.applyCloudStatus(track, older, cloudEnabled = true)
+        assertEquals(2_000L, updated.cloudUpdatedAt)
+        assertSame(track, updated)
+    }
+
+    @Test
+    fun `applyCloudStatus clears revision fields for unavailable status payloads`() {
+        val track = linkedTrack(
+            cloudAudioAvailable = true,
+            cloudAudioStatus = "available",
+        ).copy(
+            cloudSha256 = "oldsha",
+            cloudSizeBytes = 999L,
+            cloudDownloadedAt = 123L,
+            cloudContentType = "audio/flac",
+        )
+        val status = CloudTrackStatusDto(
+            id = leaveNoTraceCloudTrackId,
+            found = true,
+            audioStatus = "failed",
+            audioAvailable = false,
+            audioSha256 = null,
+            audioSizeBytes = 0L,
+            audioContentType = null,
+            audioDownloadedAt = null,
+            updatedAt = 1_500L,
+        )
+        val updated = CloudMerge.applyCloudStatus(track, status, cloudEnabled = true)
+        assertFalse(updated.cloudAudioAvailable)
+        assertEquals("failed", updated.cloudAudioStatus)
+        assertNull(updated.cloudSha256)
+        assertEquals(0L, updated.cloudSizeBytes)
+        assertEquals(0L, updated.cloudDownloadedAt)
+        assertNull(updated.cloudContentType)
+        assertEquals(1_500L, updated.cloudUpdatedAt)
     }
 }

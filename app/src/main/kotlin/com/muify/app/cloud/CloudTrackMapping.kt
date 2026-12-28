@@ -50,6 +50,11 @@ internal fun CloudTrackDto.toLibraryTrack(
         cloudArtistId = artistId.takeIf { it.isNotBlank() },
         cloudAlbumId = albumId?.takeIf { it.isNotBlank() },
         cloudAudioAvailable = hasCloudAudio,
+        cloudAudioStatus = audioStatus,
+        cloudSha256 = audio?.sha256?.takeIf { it.isNotBlank() },
+        cloudSizeBytes = audio?.sizeBytes?.coerceAtLeast(0L) ?: 0L,
+        cloudDownloadedAt = audio?.downloadedAt?.coerceAtLeast(0L) ?: 0L,
+        cloudContentType = audio?.contentType?.takeIf { it.isNotBlank() },
         cloudUpdatedAt = updatedAt,
         cloudSource = false,
     )

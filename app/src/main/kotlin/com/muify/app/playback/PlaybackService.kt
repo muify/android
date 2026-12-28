@@ -15,10 +15,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.muify.app.MainActivity
+import com.muify.app.MuifyApplication
 import com.muify.app.R
 
 /**
@@ -68,7 +70,18 @@ class PlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        // Cloud streaming: local files keep the stock local data sources (uncached), while
+        // http(s) cloud tracks stream through the authenticated, write-through SimpleCache data
+        // source. The token is resolved lazily from the current cloud state on every load.
+        val container = (application as MuifyApplication).container
+        val streamDataSourceFactory = CloudStreamDataSourceFactory(
+            context = applicationContext,
+            tokenProvider = { container.repository.data.value.cloud.token },
+            cacheProvider = { CloudStreamCache.get(applicationContext) },
+        )
+
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(streamDataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)

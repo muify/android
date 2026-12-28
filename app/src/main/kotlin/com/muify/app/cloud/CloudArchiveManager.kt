@@ -43,6 +43,20 @@ interface CloudAudioFetcher {
     ): Boolean
 }
 
+/** Phase of an explicit offline (device) download for a cloud-linked track. */
+enum class CloudOfflinePhase { QUEUED, DOWNLOADING, FAILED }
+
+/**
+ * UI-visible state of an explicit offline download, keyed by local track id in
+ * [CloudArchiveManager.offlineDownloadStates]. [progress] is a 0..1 fraction while downloading
+ * when the server reports a content length, and null when unknown.
+ */
+data class CloudOfflineDownloadState(
+    val trackId: String,
+    val phase: CloudOfflinePhase,
+    val progress: Float? = null,
+)
+
 data class CloudArchiveProgress(
     val running: Boolean = false,
     val phase: String = "",
@@ -52,11 +66,13 @@ data class CloudArchiveProgress(
     val tracksFetched: Int = 0,
     val tracksAdded: Int = 0,
     val tracksUpdated: Int = 0,
-    /** Cloud tracks with available audio that need a local download this sync. */
+    /**
+     * Legacy audio counters kept for existing settings UI. Sync is catalog-only now, so these
+     * stay at 0; offline downloads report progress through [CloudArchiveManager.offlineDownloadStates].
+     */
     val audioTotal: Int = 0,
     val audioDownloaded: Int = 0,
     val audioFailed: Int = 0,
-    /** Bytes downloaded / total bytes of the cloud audio file currently transferring. */
     val audioBytesDownloaded: Long = 0L,
     val audioBytesTotal: Long = 0L,
     val currentTrack: String = "",
@@ -64,12 +80,15 @@ data class CloudArchiveProgress(
 )
 
 /**
- * Syncs the user's Muify Cloud archive into the local library and downloads available cloud audio.
+ * Syncs the user's Muify Cloud archive metadata into the local library and orchestrates cloud
+ * queueing/offline downloads and foreground status polling.
  *
- * A sync fetches `/v1/stats`, paginates `/v1/archive/{artists,albums,tracks}`, merges the result
- * through [CloudMerge] (cloud wins on conflicts, local-only data and playlists are never touched)
- * and, when cloud downloads are enabled, streams `/v1/tracks/{id}/audio` for cloud tracks that are
- * missing locally through [CloudAudioImporter]. Local audio files are never deleted.
+ * A sync fetches `/v1/stats`, paginates `/v1/archive/{artists,albums,tracks}` and merges the
+ * result through [CloudMerge] (cloud wins on conflicts, local-only data and playlists are never
+ * touched). Sync is catalog-only: it never downloads cloud audio. Explicit downloads and stream
+ * queues are driven by [requestOfflineDownload] / [requestStreamingQueue], and a foreground
+ * [CloudTrackPoller] applies `POST /v1/tracks/status` updates via
+ * [CloudArchiveRepository.applyCloudTrackStatuses]. Local audio files are never deleted.
  */
 class CloudArchiveManager(
     private val repository: CloudArchiveRepository,
@@ -85,6 +104,14 @@ class CloudArchiveManager(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 24)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val _offlineDownloadStates = MutableStateFlow<Map<String, CloudOfflineDownloadState>>(emptyMap())
+    val offlineDownloadStates: StateFlow<Map<String, CloudOfflineDownloadState>> = _offlineDownloadStates.asStateFlow()
+
+    // Local track ids with an offline download currently running on [scope]. Guards against
+    // duplicate downloads/imports and keeps check-triggered downloads off the poller job.
+    private val offlineDownloadsLock = Any()
+    private val inFlightOfflineDownloads = HashSet<String>()
+
     private val running = AtomicBoolean(false)
     private val generation = AtomicLong(0L)
     private var syncJob: Job? = null
@@ -93,7 +120,6 @@ class CloudArchiveManager(
     private val queueLock = Any()
     private val pendingQueueArtists = LinkedHashSet<String>()
     private var queueJob: Job? = null
-    private var requestFollowUpJob: Job? = null
 
     // Automatic sync is intentionally light: one quiet sync on startup and one on returning to the
     // foreground (debounced and cooldown-gated), only while cloud downloads are enabled.
@@ -101,6 +127,7 @@ class CloudArchiveManager(
     @Volatile private var monitoringStarted = false
     @Volatile private var appForeground = false
     private var autoSyncJob: Job? = null
+    private val poller = CloudTrackPoller(scope) { performStatusCheck() }
 
     /**
      * Checks `GET /health` and `GET /v1/stats` with [rawUrl] and [rawToken]. Emits a user-facing
@@ -171,17 +198,29 @@ class CloudArchiveManager(
             _messages.tryEmit("Wait for the current cloud sync to finish before changing settings.")
             return false
         }
+        var credentialsChanged = false
         withContext(io) {
             repository.updateCloudState { current ->
+                val changed = CloudUrls.normalizeBaseUrl(current.baseUrl) != baseUrl ||
+                    current.token != activeToken
+                credentialsChanged = changed
                 current.copy(
                     baseUrl = baseUrl,
                     token = activeToken,
                     enabled = enabled,
                     lastError = "",
                     lastStats = snapshot,
+                    pendingStatusTrackIds = if (changed) emptyList() else current.pendingStatusTrackIds,
+                    pendingOfflineDownloadIds = if (changed) emptyList() else current.pendingOfflineDownloadIds,
                 )
             }
             repository.flush()
+        }
+        if (credentialsChanged) {
+            // Pending ids belong to the previous server/token; polling them would 404 forever.
+            _offlineDownloadStates.value = emptyMap()
+            poller.cancel()
+            refreshPoller()
         }
         _messages.tryEmit(
             when {
@@ -202,10 +241,12 @@ class CloudArchiveManager(
             return
         }
         if (current.enabled == enabled) return
+        if (!enabled) poller.cancel()
         scope.launch(io) {
             repository.updateCloudState { state ->
                 if (state.token == current.token) state.copy(enabled = enabled) else state
             }
+            if (enabled) refreshPoller()
         }
         _messages.tryEmit(
             if (enabled) {
@@ -230,6 +271,8 @@ class CloudArchiveManager(
         val myGeneration = generation.incrementAndGet()
         syncJob?.cancel()
         syncJob = null
+        poller.cancel()
+        _offlineDownloadStates.value = emptyMap()
         scope.launch(io) {
             repository.updateCloudState { state ->
                 if (generation.get() == myGeneration) {
@@ -245,7 +288,7 @@ class CloudArchiveManager(
         }
     }
 
-    /** Starts automatic cloud sync checks for the lifetime of [scope]. */
+    /** Starts automatic cloud sync checks and the pending-track poller for the lifetime of [scope]. */
     fun startMonitoring() {
         val foregroundNow = synchronized(monitorLock) {
             if (monitoringStarted) return
@@ -253,9 +296,13 @@ class CloudArchiveManager(
             appForeground
         }
         if (foregroundNow) scheduleAutoSync("startup", AUTO_SYNC_START_DELAY_MS)
+        refreshPoller(immediate = true, resetSchedule = true)
     }
 
-    /** Records the foreground lifecycle; a resume triggers a debounced, cooldown-gated check. */
+    /**
+     * Records the foreground lifecycle. A resume triggers a debounced, cooldown-gated sync and an
+     * immediate pending-status check when work is pending; backgrounding cancels the poller.
+     */
     fun setAppForeground(foreground: Boolean) {
         val startNow = synchronized(monitorLock) {
             if (appForeground == foreground) return
@@ -265,19 +312,15 @@ class CloudArchiveManager(
             } else {
                 autoSyncJob?.cancel()
                 autoSyncJob = null
-                requestFollowUpJob?.cancel()
-                requestFollowUpJob = null
                 false
             }
         }
-        if (startNow) {
-            scheduleAutoSync("resume", AUTO_SYNC_DEBOUNCE_MS)
-            // A follow-up requested just before backgrounding resumes once the app is visible;
-            // network syncs never wake the radio in the background.
-            if (repository.data.value.cloud.pendingCloudTrackIds.isNotEmpty()) {
-                scheduleRequestFollowUp()
-            }
+        if (!foreground) {
+            poller.cancel()
+            return
         }
+        if (startNow) scheduleAutoSync("resume", AUTO_SYNC_DEBOUNCE_MS)
+        refreshPoller(immediate = true, resetSchedule = true)
     }
 
     private fun scheduleAutoSync(trigger: String, delayMs: Long) {
@@ -427,7 +470,6 @@ class CloudArchiveManager(
         } catch (_: Throwable) {
             false
         }
-        if (ok) removePendingCloudTracks(listOf(latest.id))
         return ok
     }
 
@@ -459,37 +501,72 @@ class CloudArchiveManager(
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Sync pipeline
+    // Queue / offline download orchestration + foreground status polling
     // ---------------------------------------------------------------------------------------------
 
-    private fun addPendingCloudTracks(trackIds: Collection<String>) {
-        val cleaned = trackIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (cleaned.isEmpty()) return
-        scope.launch(io) {
-            repository.updateCloudState { state ->
-                if (state.token.isBlank()) state
-                else state.copy(pendingCloudTrackIds = (state.pendingCloudTrackIds + cleaned).distinct())
+    /**
+     * Queue a cloud-linked track for streaming. Optimistically marks it `queued`, adds its cloud
+     * id to the pending status set, posts a top-priority `track` request to `/v1/requests`, and
+     * resets the foreground status poller. Never downloads a device file and never emits a popup
+     * message — the inline track icon reflects the state.
+     */
+    fun requestStreamingQueue(track: Track): Boolean {
+        val state = repository.data.value.cloud
+        if (!state.enabled || state.token.isBlank()) return false
+        val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl) ?: return false
+        val cloudTrackId = track.cloudTrackId?.trim().orEmpty()
+        if (cloudTrackId.isEmpty()) return false
+        val token = state.token
+        val myGeneration = generation.get()
+        addPendingStatusCloudIds(listOf(cloudTrackId))
+        refreshPoller(resetSchedule = true)
+        scope.launch {
+            try {
+                withContext(io) { applyOptimisticQueued(listOf(cloudTrackId)) }
+                val result = withContext(io) {
+                    client.requestDownload(
+                        baseUrl = baseUrl,
+                        token = token,
+                        kind = "track",
+                        artist = track.artists.firstOrNull()?.name.orEmpty(),
+                        album = albumName(track.albumTitle),
+                        title = track.title,
+                        trackId = cloudTrackId,
+                    )
+                }
+                if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
+                    val returned = result.trackIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    if (returned.isNotEmpty() && addPendingStatusCloudIds(returned)) {
+                        refreshPoller(resetSchedule = true)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
+                    try {
+                        failQueuedRequests(
+                            cloudIds = listOf(cloudTrackId),
+                            offlineLocalIds = emptyList(),
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // Best-effort cleanup; pending state is also reset on config changes/disconnect.
+                    }
+                }
             }
         }
-    }
-
-    private fun removePendingCloudTracks(trackIds: Collection<String>) {
-        if (trackIds.isEmpty()) return
-        val remove = trackIds.toSet()
-        scope.launch(io) {
-            repository.updateCloudState { state ->
-                val remaining = state.pendingCloudTrackIds.filterNot { it in remove }
-                if (remaining == state.pendingCloudTrackIds) state else state.copy(pendingCloudTrackIds = remaining)
-            }
-        }
+        return true
     }
 
     /**
-     * Requests a top-priority cloud download for the tracks behind a song/album/artist download
-     * button. Local track ids are remembered so the next sync only fetches the cloud audio the
-     * user asked for (never the whole archive).
+     * Explicit Download action for one or more cloud-linked tracks: starts a device download
+     * immediately for cloud-ready tracks, and queues missing cloud audio (optimistic `queued` +
+     * pending status + pending offline download) so the poller downloads it once available.
+     * Local tracks are ignored. Never emits popup messages.
      */
-    fun requestCloudDownload(
+    fun requestOfflineDownload(
         kind: String,
         tracks: Collection<Track>,
         artistName: String = "",
@@ -498,89 +575,519 @@ class CloudArchiveManager(
         val state = repository.data.value.cloud
         if (!state.enabled || state.token.isBlank()) return false
         val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl) ?: return false
-        val usable = tracks.filter { it.id.isNotBlank() }
+        // Use the latest library snapshot when available so stale callers cannot re-classify an
+        // already-downloaded/available track as missing.
+        val latestById = repository.data.value.tracks.associateBy { it.id }
+        val usable = tracks
+            .mapNotNull { input ->
+                if (input.id.isBlank()) null else (latestById[input.id] ?: input)
+            }
+            .filter { !it.cloudTrackId.isNullOrBlank() && !isPlayable(it) }
+            .distinctBy { it.id }
         if (usable.isEmpty()) return false
-        addPendingCloudTracks(usable.map { it.id })
-        val first = usable.first()
-        val normalizedKind = kind.lowercase()
-        val artist = artistName.ifBlank { first.artists.firstOrNull()?.name.orEmpty() }
-        val album = albumTitle.ifBlank {
-            first.albumTitle.takeUnless {
-                it.isBlank() || it.equals(UNKNOWN_ALBUM, ignoreCase = true) || it.equals("unknown", ignoreCase = true)
-            }.orEmpty()
-        }
+        val ready = usable.filter { it.cloudAudioAvailable }
+        val missing = usable.filterNot { it.cloudAudioAvailable }
         val token = state.token
         val myGeneration = generation.get()
-        scope.launch {
-            try {
-                val result = withContext(io) {
-                    client.requestDownload(
-                        baseUrl = baseUrl,
-                        token = token,
-                        kind = normalizedKind,
-                        artist = artist,
-                        album = album,
-                        title = if (normalizedKind == "track") first.title else "",
-                        artistId = if (normalizedKind == "artist") first.cloudArtistId else null,
-                        albumId = if (normalizedKind == "album") first.cloudAlbumId else null,
-                        trackId = if (normalizedKind == "track") first.cloudTrackId else null,
-                    )
+
+        val pendingStatusBefore = state.pendingStatusTrackIds.map { it.trim() }.toSet()
+        val newMissing = missing.filter { it.cloudTrackId.orEmpty().trim() !in pendingStatusBefore }
+
+        addPendingOfflineIds(usable.map { it.id })
+        if (ready.isNotEmpty()) {
+            _offlineDownloadStates.update { current ->
+                current + ready.associate { track ->
+                    val existing = current[track.id]
+                    track.id to if (existing?.phase == CloudOfflinePhase.DOWNLOADING) {
+                        existing
+                    } else {
+                        CloudOfflineDownloadState(track.id, CloudOfflinePhase.DOWNLOADING)
+                    }
                 }
-                if (generation.get() == myGeneration) {
-                    _messages.tryEmit(requestMessage(normalizedKind, first, artist, album, result))
-                }
-                scheduleRequestFollowUp()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                _messages.tryEmit("Couldn't queue the download in Muify Cloud: ${safeErrorMessage(error)}")
             }
         }
+        if (missing.isNotEmpty()) {
+            _offlineDownloadStates.update { current ->
+                current + missing.associate { track ->
+                    val existing = current[track.id]
+                    track.id to if (existing?.phase == CloudOfflinePhase.QUEUED || existing?.phase == CloudOfflinePhase.DOWNLOADING) {
+                        existing
+                    } else {
+                        CloudOfflineDownloadState(track.id, CloudOfflinePhase.QUEUED)
+                    }
+                }
+            }
+            addPendingStatusCloudIds(missing.map { it.cloudTrackId.orEmpty() })
+            // Only tracks whose cloud status was not already pending are posted again; repeated
+            // taps/downloads while a request is queued must not duplicate /v1/requests calls.
+            if (newMissing.isNotEmpty()) {
+                val missingCloudIds = newMissing.map { it.cloudTrackId.orEmpty().trim() }.filter { it.isNotEmpty() }
+                val missingLocalIds = newMissing.map { it.id }
+                scope.launch {
+                    try {
+                        withContext(io) { applyOptimisticQueued(newMissing.map { it.cloudTrackId.orEmpty() }) }
+                        val failedCloudIds = postCloudRequests(
+                            kind = kind,
+                            tracks = newMissing,
+                            baseUrl = baseUrl,
+                            token = token,
+                            artistName = artistName,
+                            albumTitle = albumTitle,
+                        )
+                        if (failedCloudIds.isNotEmpty() &&
+                            generation.get() == myGeneration &&
+                            repository.data.value.cloud.token == token
+                        ) {
+                            val failedLocalIds = newMissing
+                                .filter { it.cloudTrackId.orEmpty().trim() in failedCloudIds }
+                                .map { it.id }
+                            failQueuedRequests(failedCloudIds, failedLocalIds)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
+                            try {
+                                failQueuedRequests(missingCloudIds, missingLocalIds)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                // Best-effort cleanup.
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (track in ready) launchOfflineDownload(track)
+        refreshPoller(resetSchedule = true)
         return true
     }
 
     /**
-     * After a download request, quietly re-sync on a shrinking schedule (15s, 30s, 60s, 2m, 5m)
-     * so requested audio lands quickly (instead of waiting for the next 10-minute automatic
-     * sync) without a full archive pull every 15 seconds. Follow-ups run only while foregrounded
-     * and stop as soon as no requested tracks remain pending.
+     * Compatibility entry point for pre-streaming download buttons. Treats explicit downloads as
+     * offline downloads (queue missing cloud audio, download once available).
      */
-    private fun scheduleRequestFollowUp() {
-        synchronized(monitorLock) {
-            if (!appForeground) return
-            if (requestFollowUpJob?.isActive == true) return
-            val state = repository.data.value.cloud
-            if (state.token.isBlank() || state.pendingCloudTrackIds.isEmpty()) return
-            requestFollowUpJob = scope.launch {
-                for (delayMs in REQUEST_FOLLOW_UP_DELAYS_MS) {
-                    delay(delayMs)
-                    if (!appForeground) return@launch
-                    val latest = repository.data.value.cloud
-                    if (latest.token.isBlank() || latest.pendingCloudTrackIds.isEmpty()) return@launch
-                    if (running.get()) continue
-                    syncNow(trigger = "request-follow-up")
+    fun requestCloudDownload(
+        kind: String,
+        tracks: Collection<Track>,
+        artistName: String = "",
+        albumTitle: String = "",
+    ): Boolean = requestOfflineDownload(kind, tracks, artistName, albumTitle)
+
+    private fun refreshPoller(immediate: Boolean = false, resetSchedule: Boolean = false) {
+        val state = repository.data.value.cloud
+        val hasPending = state.enabled &&
+            state.token.isNotBlank() &&
+            state.pendingStatusTrackIds.any { it.isNotBlank() }
+        poller.update(
+            isForeground = appForeground,
+            hasPending = hasPending,
+            immediate = immediate,
+            resetSchedule = resetSchedule,
+        )
+    }
+
+    /**
+     * One `POST /v1/tracks/status` polling tick (chunked to 100 ids per call): applies statuses
+     * to the library, triggers offline downloads for available tracks that were queued for
+     * download, clears terminal ids from both pending sets, persists state and refreshes the
+     * poller. On 401 polling stops without throwing; transient errors keep pending for the next
+     * scheduled tick.
+     */
+    private suspend fun performStatusCheck() {
+        val state = repository.data.value.cloud
+        if (!state.enabled || state.token.isBlank()) {
+            refreshPoller()
+            return
+        }
+        val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl)
+        if (baseUrl == null) {
+            refreshPoller()
+            return
+        }
+        val token = state.token
+        val myGeneration = generation.get()
+        val pendingCloudIds = state.pendingStatusTrackIds
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (pendingCloudIds.isEmpty()) {
+            refreshPoller()
+            return
+        }
+        val statuses = ArrayList<CloudTrackStatusDto>()
+        try {
+            withContext(io) {
+                for (chunk in pendingCloudIds.chunked(STATUS_BATCH_SIZE)) {
+                    val response = client.fetchTrackStatuses(baseUrl, token, chunk)
+                    statuses += response.items
                 }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: CloudApiException) {
+            if (error.statusCode == 401) {
+                try {
+                    withContext(io) {
+                        repository.updateCloudState { current ->
+                            if (current.token == token) current.copy(lastError = safeErrorMessage(error)) else current
+                        }
+                        repository.flushSyncState()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // Still stop polling even if the error state couldn't be persisted.
+                } finally {
+                    poller.cancel()
+                }
+                return
+            }
+            // Transient failure: keep pending and let the next scheduled tick retry.
+            return
+        } catch (_: Throwable) {
+            return
+        }
+        if (generation.get() != myGeneration || repository.data.value.cloud.token != token) return
+
+        val applied = try {
+            withContext(io) { repository.applyCloudTrackStatuses(statuses) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            return
+        }
+        val availableCloudIds = applied.availableCloudIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val terminalCloudIds = applied.terminalCloudIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+        val offlinePendingNow = repository.data.value.cloud.pendingOfflineDownloadIds.toSet()
+        val offlineRemoved = HashSet<String>()
+        if (offlinePendingNow.isNotEmpty() && (availableCloudIds.isNotEmpty() || terminalCloudIds.isNotEmpty())) {
+            // Only resolve the local tracks that actually have a pending offline download via the
+            // cached id index, instead of scanning the whole library on every status tick.
+            val data = repository.data.value
+            val pendingTracks = ArrayList<Track>(offlinePendingNow.size)
+            for (localId in offlinePendingNow) {
+                data.track(localId)?.let { pendingTracks += it }
+            }
+            for (track in pendingTracks) {
+                val cloudId = track.cloudTrackId?.trim().orEmpty()
+                if (cloudId in availableCloudIds) {
+                    // Launched on the manager scope (not awaited in this poller job) so backgrounding
+                    // or a poller reset never cancels a user-requested download, and other pending
+                    // status ids keep polling while audio transfers.
+                    launchOfflineDownload(track)
+                }
+            }
+            for (track in pendingTracks) {
+                val cloudId = track.cloudTrackId?.trim().orEmpty()
+                if (cloudId in terminalCloudIds) {
+                    offlineRemoved += track.id
+                    setOfflineState(track.id, CloudOfflinePhase.FAILED, null)
+                }
+            }
+        }
+
+        val resolvedStatusIds = availableCloudIds + terminalCloudIds
+        withContext(io) {
+            var changed = false
+            repository.updateCloudState { current ->
+                val nextStatus = current.pendingStatusTrackIds.filterNot { it.trim() in resolvedStatusIds }
+                val nextOffline = current.pendingOfflineDownloadIds.filterNot { it in offlineRemoved }
+                if (nextStatus == current.pendingStatusTrackIds && nextOffline == current.pendingOfflineDownloadIds) {
+                    current
+                } else {
+                    changed = true
+                    current.copy(
+                        pendingStatusTrackIds = nextStatus.distinct(),
+                        pendingOfflineDownloadIds = nextOffline.distinct(),
+                    )
+                }
+            }
+            if (changed) repository.flushSyncState()
+        }
+        refreshPoller()
+    }
+
+    private suspend fun applyOptimisticQueued(cloudIds: Collection<String>) {
+        val statuses = cloudIds
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .map { id ->
+                CloudTrackStatusDto(
+                    id = id,
+                    found = true,
+                    audioStatus = "queued",
+                    audioAvailable = false,
+                )
+            }
+        if (statuses.isEmpty()) return
+        try {
+            repository.applyCloudTrackStatuses(statuses)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Optimistic hint only; the status poller is the source of truth.
+        }
+    }
+
+    /**
+     * Rolls back optimistic state for requests whose `POST /v1/requests` call failed: removes the
+     * optimistically added pending cloud ids and offline local ids, marks linked cloud tracks and
+     * offline downloads `FAILED` (so rows stop showing a stuck queued state), persists the queue
+     * state and stops the poller when nothing is pending. Never emits popup messages.
+     */
+    private suspend fun failQueuedRequests(
+        cloudIds: Collection<String>,
+        offlineLocalIds: Collection<String>,
+    ) {
+        val cleanedCloud = cloudIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanedOffline = offlineLocalIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanedCloud.isEmpty() && cleanedOffline.isEmpty()) return
+        if (cleanedCloud.isNotEmpty()) {
+            val failedStatuses = cleanedCloud.map { id ->
+                CloudTrackStatusDto(
+                    id = id,
+                    found = true,
+                    audioStatus = "failed",
+                    audioAvailable = false,
+                )
+            }
+            try {
+                repository.applyCloudTrackStatuses(failedStatuses)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Pending cleanup below is still required if the track update could not be applied.
+            }
+        }
+        for (localId in cleanedOffline) {
+            setOfflineState(localId, CloudOfflinePhase.FAILED, null)
+        }
+        withContext(io) {
+            var changed = false
+            repository.updateCloudState { current ->
+                val nextStatus = current.pendingStatusTrackIds.filterNot { it.trim() in cleanedCloud }
+                val nextOffline = current.pendingOfflineDownloadIds.filterNot { it in cleanedOffline }
+                if (nextStatus == current.pendingStatusTrackIds && nextOffline == current.pendingOfflineDownloadIds) {
+                    current
+                } else {
+                    changed = true
+                    current.copy(
+                        pendingStatusTrackIds = nextStatus.distinct(),
+                        pendingOfflineDownloadIds = nextOffline.distinct(),
+                    )
+                }
+            }
+            if (changed) repository.flushSyncState()
+        }
+        refreshPoller()
+    }
+
+    private fun addPendingStatusCloudIds(cloudIds: Collection<String>): Boolean {
+        val cleaned = cloudIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) return false
+        var added = false
+        repository.updateCloudState { state ->
+            if (state.token.isBlank()) {
+                state
+            } else {
+                val merged = (state.pendingStatusTrackIds + cleaned).distinct()
+                if (merged == state.pendingStatusTrackIds) {
+                    state
+                } else {
+                    added = true
+                    state.copy(pendingStatusTrackIds = merged)
+                }
+            }
+        }
+        return added
+    }
+
+    private fun addPendingOfflineIds(trackIds: Collection<String>) {
+        val cleaned = trackIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) return
+        repository.updateCloudState { state ->
+            if (state.token.isBlank()) {
+                state
+            } else {
+                val merged = (state.pendingOfflineDownloadIds + cleaned).distinct()
+                if (merged == state.pendingOfflineDownloadIds) state
+                else state.copy(pendingOfflineDownloadIds = merged)
             }
         }
     }
 
-    private fun requestMessage(
-        kind: String,
-        track: Track,
-        artist: String,
-        album: String,
-        result: CloudDownloadRequestResultDto,
-    ): String = when {
-        result.queued > 0 && kind == "track" ->
-            "Queued “${track.title}” at the top of the Muify Cloud download queue"
-        result.queued > 0 && kind == "album" ->
-            "Queued “$album” for cloud download (${result.queued} ${if (result.queued == 1) "track" else "tracks"})"
-        result.queued > 0 ->
-            "Queued “$artist” for cloud download (${result.queued} ${if (result.queued == 1) "track" else "tracks"})"
-        result.alreadyQueued > 0 -> "Already queued in Muify Cloud — it downloads to this phone when ready"
-        result.alreadyAvailable > 0 -> "Available in Muify Cloud — downloading now"
-        else -> "Sent the download request to Muify Cloud"
+    private suspend fun removePendingOfflineIds(trackIds: Collection<String>) {
+        val remove = trackIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (remove.isEmpty()) return
+        withContext(io) {
+            var changed = false
+            repository.updateCloudState { current ->
+                val remaining = current.pendingOfflineDownloadIds.filterNot { it in remove }
+                if (remaining == current.pendingOfflineDownloadIds) {
+                    current
+                } else {
+                    changed = true
+                    current.copy(pendingOfflineDownloadIds = remaining)
+                }
+            }
+            if (changed) repository.flushSyncState()
+        }
     }
+
+    /**
+     * Starts an offline download on the manager [scope] unless the same local track is already
+     * downloading. Completion clears the offline state and removes the pending offline id.
+     */
+    private fun launchOfflineDownload(track: Track) {
+        if (!claimOfflineDownload(track.id)) return
+        setOfflineState(track.id, CloudOfflinePhase.DOWNLOADING, null)
+        scope.launch {
+            try {
+                downloadOfflineWithProgress(track)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                setOfflineState(track.id, CloudOfflinePhase.FAILED, null)
+                removePendingOfflineIds(listOf(track.id))
+            } finally {
+                releaseOfflineDownload(track.id)
+            }
+        }
+    }
+
+    private fun claimOfflineDownload(trackId: String): Boolean = synchronized(offlineDownloadsLock) {
+        if (trackId in inFlightOfflineDownloads) {
+            false
+        } else {
+            inFlightOfflineDownloads += trackId
+            true
+        }
+    }
+
+    private fun releaseOfflineDownload(trackId: String) {
+        synchronized(offlineDownloadsLock) {
+            inFlightOfflineDownloads -= trackId
+        }
+    }
+
+    private suspend fun downloadOfflineWithProgress(track: Track): Boolean {
+        var lastEmittedProgress = 0f
+        var emittedKnownProgress = false
+        val ok = try {
+            downloadCloudAudioForTrack(track) { downloaded, total ->
+                if (total > 0L) {
+                    val progress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    // The DOWNLOADING phase was already published (indeterminate) when the
+                    // download started. Publish determinate progress only when it advances by at
+                    // least 5% so screens observing offlineDownloadStates recompose at most ~20
+                    // times per track instead of once per network chunk.
+                    if (!emittedKnownProgress ||
+                        progress - lastEmittedProgress >= OFFLINE_PROGRESS_STEP - 1e-4f
+                    ) {
+                        emittedKnownProgress = true
+                        lastEmittedProgress = progress
+                        setOfflineState(track.id, CloudOfflinePhase.DOWNLOADING, progress)
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+        if (ok) {
+            clearOfflineState(track.id)
+        } else {
+            setOfflineState(track.id, CloudOfflinePhase.FAILED, null)
+        }
+        removePendingOfflineIds(listOf(track.id))
+        return ok
+    }
+
+    private fun setOfflineState(trackId: String, phase: CloudOfflinePhase, progress: Float? = null) {
+        _offlineDownloadStates.update { current ->
+            val next = CloudOfflineDownloadState(trackId, phase, progress)
+            if (current[trackId] == next) current else current + (trackId to next)
+        }
+    }
+
+    private fun clearOfflineState(trackId: String) {
+        _offlineDownloadStates.update { current ->
+            if (trackId in current) current - trackId else current
+        }
+    }
+
+    private fun albumName(albumTitle: String): String = albumTitle.trim().takeUnless {
+        it.isBlank() || it.equals(UNKNOWN_ALBUM, ignoreCase = true) || it.equals("unknown", ignoreCase = true)
+    }.orEmpty()
+
+    /**
+     * Posts `/v1/requests` for [tracks] and returns the cloud ids whose request failed. Per-track
+     * requests keep going after one failure; album/artist requests fail as a unit.
+     */
+    private suspend fun postCloudRequests(
+        kind: String,
+        tracks: List<Track>,
+        baseUrl: String,
+        token: String,
+        artistName: String,
+        albumTitle: String,
+    ): Set<String> {
+        val normalizedKind = kind.trim().lowercase(Locale.ROOT).ifBlank { "track" }
+        if (normalizedKind == "track") {
+            val failed = HashSet<String>()
+            for (track in tracks) {
+                try {
+                    withContext(io) {
+                        client.requestDownload(
+                            baseUrl = baseUrl,
+                            token = token,
+                            kind = "track",
+                            artist = artistName.ifBlank { track.artists.firstOrNull()?.name.orEmpty() },
+                            album = albumTitle.ifBlank { albumName(track.albumTitle) },
+                            title = track.title,
+                            trackId = track.cloudTrackId,
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    track.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() }?.let { failed += it }
+                }
+            }
+            return failed
+        }
+        val first = tracks.firstOrNull() ?: return emptySet()
+        val allCloudIds = tracks.mapNotNull { it.cloudTrackId?.trim()?.takeIf { id -> id.isNotEmpty() } }
+        return try {
+            withContext(io) {
+                client.requestDownload(
+                    baseUrl = baseUrl,
+                    token = token,
+                    kind = normalizedKind,
+                    artist = artistName.ifBlank { first.artists.firstOrNull()?.name.orEmpty() },
+                    album = albumTitle.ifBlank { albumName(first.albumTitle) },
+                    title = "",
+                    artistId = if (normalizedKind == "artist") first.cloudArtistId else null,
+                    albumId = if (normalizedKind == "album") first.cloudAlbumId else null,
+                    trackId = null,
+                )
+            }
+            emptySet()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            allCloudIds.toSet()
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Sync pipeline
+    // ---------------------------------------------------------------------------------------------
 
     /** Queues the artists of [tracks] in the cloud provider archive queue. */
     fun queueArtistsForTracks(tracks: Collection<Track>) {
@@ -825,125 +1332,13 @@ class CloudArchiveManager(
             )
         }
 
-        val audioErrors = ArrayList<String>()
-        var audioDownloaded = 0
-        var audioFailed = 0
-        val downloadedTrackIds = LinkedHashSet<String>()
-        val stateNow = repository.data.value.cloud
-        val audioEnabled = stateNow.token == token && stateNow.enabled
-        val libraryTracks = repository.data.value.tracks
-        val libraryIds = libraryTracks.mapTo(HashSet()) { it.id }
-        // Only tracks the user explicitly asked to download (download buttons) are fetched;
-        // the rest of the archive stays metadata-only on the phone.
-        val requestedIds = stateNow.pendingCloudTrackIds.filter { it in libraryIds }.toSet()
-        val missingCloudAudio = libraryTracks.filter {
-            it.id in requestedIds && !it.cloudTrackId.isNullOrBlank() && it.cloudAudioAvailable && !isPlayable(it)
-        }
-        val audioTotal = if (audioEnabled) missingCloudAudio.size.coerceAtMost(MAX_AUDIO_DOWNLOADS_PER_SYNC) else 0
-
-        if (audioEnabled && audioTotal > 0) {
-            // Newest cloud changes first; at most MAX_AUDIO_DOWNLOADS_PER_SYNC tracks per sync.
-            val candidates = missingCloudAudio
-                .sortedWith(compareByDescending<Track> { it.cloudUpdatedAt }.thenByDescending { it.addedAt })
-                .take(audioTotal)
-            updateProgress(myGeneration) {
-                it.copy(
-                    running = true,
-                    phase = "Downloading audio",
-                    message = "Downloading $audioTotal cloud ${if (audioTotal == 1) "track" else "tracks"}…",
-                    audioTotal = audioTotal,
-                    audioDownloaded = 0,
-                    audioFailed = 0,
-                )
-            }
-            for (track in candidates) {
-                currentCoroutineContext().ensureActive()
-                if (!isCurrent(myGeneration, token)) throw CancellationException("Cloud connection changed")
-                updateProgress(myGeneration) {
-                    it.copy(
-                        running = true,
-                        phase = "Downloading audio",
-                        message = "Downloading “${track.title}”…",
-                        currentTrack = track.title,
-                        audioTotal = audioTotal,
-                        audioDownloaded = audioDownloaded,
-                        audioFailed = audioFailed,
-                        audioBytesDownloaded = 0L,
-                        audioBytesTotal = 0L,
-                    )
-                }
-                var failureReason = ""
-                var lastPercent = -1
-                val onBytes: (Long, Long) -> Unit = { downloaded, total ->
-                    val percent = if (total > 0L) {
-                        ((downloaded.coerceAtLeast(0L) * 100L) / total).toInt().coerceIn(0, 100)
-                    } else {
-                        -1
-                    }
-                    if (percent != lastPercent) {
-                        lastPercent = percent
-                        updateProgress(myGeneration) {
-                            it.copy(
-                                running = true,
-                                phase = "Downloading audio",
-                                message = if (percent >= 0) {
-                                    "Downloading “${track.title}”… $percent%"
-                                } else {
-                                    "Downloading “${track.title}”…"
-                                },
-                                currentTrack = track.title,
-                                audioTotal = audioTotal,
-                                audioDownloaded = audioDownloaded,
-                                audioFailed = audioFailed,
-                                audioBytesDownloaded = downloaded.coerceAtLeast(0L),
-                                audioBytesTotal = total.coerceAtLeast(0L),
-                            )
-                        }
-                    }
-                }
-                val ok = try {
-                    downloadAndAttach(track, baseUrl, token, myGeneration, onBytes)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Throwable) {
-                    failureReason = safeErrorMessage(error)
-                    false
-                }
-                if (ok) {
-                    audioDownloaded++
-                    downloadedTrackIds += track.id
-                } else {
-                    audioFailed++
-                    audioErrors += if (failureReason.isNotBlank()) "“${track.title}”: $failureReason" else "“${track.title}”: cloud audio couldn't be added"
-                }
-                updateProgress(myGeneration) {
-                    it.copy(
-                        running = true,
-                        phase = "Downloading audio",
-                        message = if (ok) "Added “${track.title}” from cloud" else "Couldn't add “${track.title}” from cloud",
-                        currentTrack = "",
-                        audioTotal = audioTotal,
-                        audioDownloaded = audioDownloaded,
-                        audioFailed = audioFailed,
-                        audioBytesDownloaded = 0L,
-                        audioBytesTotal = 0L,
-                    )
-                }
-            }
-        }
-
         currentCoroutineContext().ensureActive()
         if (!isCurrent(myGeneration, token)) throw CancellationException("Cloud connection changed")
-        val audioSkipped = !audioEnabled && requestedIds.isNotEmpty()
-        Diagnostics.log("cloud-sync", "audio total=$audioTotal downloaded=$audioDownloaded failed=$audioFailed")
-        val summary = buildSummary(report, audioTotal, audioDownloaded, audioFailed, audioSkipped, missingCloudAudio.size)
-        val lastError = summarizeErrors(audioErrors)
+        // Sync is catalog-only: media acquisition and device downloads are driven exclusively by
+        // the foreground status poller / explicit offline download actions.
+        val summary = buildSummary(report)
         val finishedAt = now()
         val linked = repository.data.value.tracks.count { !it.cloudTrackId.isNullOrBlank() }
-        val playableNow = repository.data.value.tracks.filter { isPlayable(it) }.mapTo(HashSet()) { it.id }
-        val remainingPending = (stateNow.pendingCloudTrackIds + downloadedTrackIds)
-            .filter { it in libraryIds && it !in playableNow && it !in downloadedTrackIds }
-            .distinct()
         var savedWatermark = repository.data.value.cloud.lastCatalogSyncAt
         withContext(io) {
             repository.updateCloudState { current ->
@@ -958,9 +1353,8 @@ class CloudArchiveManager(
                     lastSyncAt = finishedAt,
                     lastCatalogSyncAt = nextCatalogSync,
                     lastSummary = summary,
-                    lastError = lastError,
+                    lastError = "",
                     cloudTracksImported = linked,
-                    pendingCloudTrackIds = remainingPending,
                 )
             }
             // Persist the watermark immediately instead of waiting for the debounced sidecar
@@ -969,13 +1363,12 @@ class CloudArchiveManager(
         }
         Diagnostics.log(
             "cloud-sync",
-            "done watermark=$savedWatermark lastSyncAt=$finishedAt summary=$summary error=$lastError",
+            "done watermark=$savedWatermark lastSyncAt=$finishedAt summary=$summary",
         )
         val announce = trigger == "manual" || trigger == "connect" ||
-            report.tracksAdded > 0 || report.tracksUpdated > 0 || audioDownloaded > 0 || audioFailed > 0
+            report.tracksAdded > 0 || report.tracksUpdated > 0
         if (announce && generation.get() == myGeneration) {
-            val suffix = if (lastError.isNotBlank()) " · $lastError" else ""
-            _messages.tryEmit("$summary$suffix")
+            _messages.tryEmit(summary)
         }
         return CloudArchiveProgress(
             running = false,
@@ -986,11 +1379,8 @@ class CloudArchiveManager(
             tracksFetched = tracks.size,
             tracksAdded = report.tracksAdded,
             tracksUpdated = report.tracksUpdated,
-            audioTotal = audioTotal,
-            audioDownloaded = audioDownloaded,
-            audioFailed = audioFailed,
             currentTrack = "",
-            error = lastError.takeIf { it.isNotBlank() },
+            error = null,
         )
     }
 
@@ -1152,14 +1542,7 @@ class CloudArchiveManager(
         return if (parts.isEmpty()) "Cloud archive up to date — nothing new to merge" else "Merged cloud archive: ${parts.joinToString(", ")}"
     }
 
-    private fun buildSummary(
-        report: CloudMergeReport,
-        audioTotal: Int,
-        audioDownloaded: Int,
-        audioFailed: Int,
-        audioSkipped: Boolean,
-        missingCloudAudio: Int,
-    ): String {
+    private fun buildSummary(report: CloudMergeReport): String {
         val parts = ArrayList<String>()
         if (report.hasChanges) {
             val change = ArrayList<String>()
@@ -1173,25 +1556,7 @@ class CloudArchiveManager(
         } else {
             parts += "Cloud archive up to date"
         }
-        if (audioTotal > 0 || audioDownloaded > 0 || audioFailed > 0) {
-            parts += "downloaded $audioDownloaded of $audioTotal cloud ${if (audioTotal == 1) "track" else "tracks"}"
-            if (audioFailed > 0) parts += "$audioFailed ${if (audioFailed == 1) "failure" else "failures"}"
-        }
-        if (audioSkipped) {
-            parts += "$missingCloudAudio cloud ${if (missingCloudAudio == 1) "track has" else "tracks have"} audio — enable cloud downloads to fetch"
-        }
-        if (report.cloudTracksLinked > 0 && missingCloudAudio > MAX_AUDIO_DOWNLOADS_PER_SYNC) {
-            parts += "more cloud audio available — sync again"
-        }
         return parts.joinToString(" · ")
-    }
-
-    private fun summarizeErrors(errors: List<String>): String {
-        val unique = errors.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (unique.isEmpty()) return ""
-        val shown = unique.take(3).joinToString(" · ")
-        val text = if (unique.size > 3) "$shown · +${unique.size - 3} more" else shown
-        return text.take(600)
     }
 
     private fun safeErrorMessage(error: Throwable): String = when (error) {
@@ -1204,13 +1569,14 @@ class CloudArchiveManager(
         // covering the current catalogue (585 artists, ~34k albums, ~160k tracks).
         internal const val PAGE_LIMIT = CloudArchiveClient.MAX_PAGE_LIMIT
         internal const val MAX_PAGES_PER_COLLECTION = 500
-        private const val MAX_AUDIO_DOWNLOADS_PER_SYNC = 25
+        private const val STATUS_BATCH_SIZE = 100
+        /** Minimum progress increment (5%) between offline-download state emissions. */
+        private const val OFFLINE_PROGRESS_STEP = 0.05f
         private const val CLOUD_TRACK_ID_PREFIX = "tr-"
         private const val CLOUD_TRACK_FETCH_PARALLELISM = 4
         /** Overlap subtracted from the server watermark so mid-sync updates are re-fetched. */
         internal const val INCREMENTAL_OVERLAP_MS = 60_000L
         private const val QUEUE_DEBOUNCE_MS = 1_500L
-        private val REQUEST_FOLLOW_UP_DELAYS_MS = longArrayOf(15_000L, 30_000L, 60_000L, 120_000L, 300_000L)
         private const val AUTO_SYNC_START_DELAY_MS = 2_000L
         private const val AUTO_SYNC_DEBOUNCE_MS = 1_200L
         private const val AUTO_SYNC_COOLDOWN_MS = 10 * 60 * 1000L

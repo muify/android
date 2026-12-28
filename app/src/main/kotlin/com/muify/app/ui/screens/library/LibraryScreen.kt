@@ -148,6 +148,7 @@ fun LibraryScreen(
     val player by vm.player.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
+    val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val focusManager = LocalFocusManager.current
 
@@ -186,7 +187,7 @@ fun LibraryScreen(
             .filter { playlist ->
                 val matchesQuery = needle.isEmpty() || playlist.name.contains(needle, ignoreCase = true)
                 val matchesDownloaded = !downloadedOnly ||
-                    playlistTracks[playlist.id].orEmpty().any { track -> vm.isTrackPlayable(track) }
+                    playlistTracks[playlist.id].orEmpty().any { track -> vm.hasLocalAudio(track) }
                 matchesQuery && matchesDownloaded
             }
             .sortedWith(playlistComparator(sortOption))
@@ -204,7 +205,7 @@ fun LibraryScreen(
             .filter { artist ->
                 val matchesQuery = needle.isEmpty() || artist.name.contains(needle, ignoreCase = true)
                 val matchesDownloaded = !downloadedOnly ||
-                    artistTracks[artist.id].orEmpty().any { track -> vm.isTrackPlayable(track) }
+                    artistTracks[artist.id].orEmpty().any { track -> vm.hasLocalAudio(track) }
                 matchesQuery && matchesDownloaded
             }
             .sortedWith(comparator)
@@ -229,7 +230,7 @@ fun LibraryScreen(
                     album.artistLine.contains(needle, ignoreCase = true)
                 val matchesDownloaded = !downloadedOnly || album.trackIds.any { trackId ->
                     val track = trackById[trackId]
-                    track != null && vm.isTrackPlayable(track)
+                    track != null && vm.hasLocalAudio(track)
                 }
                 matchesQuery && matchesDownloaded
             }
@@ -237,7 +238,7 @@ fun LibraryScreen(
     }
 
     val allDownloaded: List<Track> = remember(library.tracks) {
-        library.tracks.filter { track -> vm.isTrackPlayable(track) }
+        library.tracks.filter { track -> vm.hasLocalAudio(track) }
     }
     val visibleDownloaded: List<Track> = remember(allDownloaded, sortOption, query) {
         val needle = query.trim()
@@ -279,7 +280,7 @@ fun LibraryScreen(
         delay(200)
         val startedAt = System.nanoTime()
         val computed = withContext(Dispatchers.Default) {
-            searchLibrary(library, needle) { track -> vm.isTrackPlayable(track) }
+            searchLibrary(library, needle) { track -> vm.canPlay(track) }
         }
         Log.d("MuifySearch", "library search \"$needle\" took ${(System.nanoTime() - startedAt) / 1_000_000}ms")
         localSearchResults = computed
@@ -391,11 +392,12 @@ fun LibraryScreen(
                             MuifyTrackRow(
                                 track = track,
                                 onClick = {
-                                    if (vm.isTrackPlayable(track)) {
-                                        vm.playTrackInContext(track, results.tracks, "Your Library", "library-search")
-                                    } else {
-                                        vm.smartDownloadTrack(track.id)
-                                    }
+                                    vm.activateTrack(
+                                        track = track,
+                                        contextTracks = results.tracks,
+                                        contextName = "Your Library",
+                                        contextId = "library-search",
+                                    )
                                 },
                                 onMoreClick = { overlays.openTrackMenu(track, playlistId = null) },
                                 onLongClick = { overlays.openTrackMenu(track, playlistId = null) },
@@ -403,7 +405,8 @@ fun LibraryScreen(
                                 isPlaying = player.currentTrackId == track.id && player.isPlaying,
                                 download = downloadsByTrack[track.id],
                                 smartDownload = smartDownloads[track.id],
-                                onDownloadClick = { vm.smartDownloadTrack(track.id) },
+                                cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
+                                cloudProgress = cloudOfflineStates.value[track.id]?.progress,
                             )
                         }
                     }
@@ -502,16 +505,12 @@ fun LibraryScreen(
                                     MuifyTrackRow(
                                         track = track,
                                         onClick = {
-                                            if (vm.isTrackPlayable(track)) {
-                                                vm.playTrackInContext(
-                                                    track = track,
-                                                    contextTracks = visibleDownloaded,
-                                                    contextName = "Downloaded",
-                                                    contextId = "downloaded",
-                                                )
-                                            } else {
-                                                vm.smartDownloadTrack(track.id)
-                                            }
+                                            vm.activateTrack(
+                                                track = track,
+                                                contextTracks = visibleDownloaded,
+                                                contextName = "Downloaded",
+                                                contextId = "downloaded",
+                                            )
                                         },
                                         onMoreClick = { overlays.openTrackMenu(track, playlistId = null) },
                                         onLongClick = { overlays.openTrackMenu(track, playlistId = null) },
@@ -519,7 +518,8 @@ fun LibraryScreen(
                                         isPlaying = isCurrent && player.isPlaying,
                                         download = downloadsByTrack[track.id],
                                         smartDownload = smartDownloads[track.id],
-                                        onDownloadClick = { vm.smartDownloadTrack(track.id) },
+                                        cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
+                                        cloudProgress = cloudOfflineStates.value[track.id]?.progress,
                                     )
                                 }
                             }
