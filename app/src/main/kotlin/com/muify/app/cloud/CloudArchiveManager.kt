@@ -1930,7 +1930,14 @@ class CloudArchiveManager(
     }
 
     private fun safeErrorMessage(error: Throwable): String = when (error) {
-        is CloudApiException -> error.message?.takeIf { it.isNotBlank() } ?: strings["cloud_manager.request_failed"]
+        is CloudApiException -> when (error.errorCode) {
+            "daily_stream_limit" -> strings["account.error.daily_stream_limit"]
+            "daily_download_limit" -> strings["account.error.daily_download_limit"]
+            "daily_request_limit" -> strings["account.error.daily_request_limit"]
+            "download_quota_exceeded" -> strings["account.error.download_quota"]
+            "plan_required" -> strings["account.error.plan_required"]
+            else -> error.message?.takeIf { it.isNotBlank() } ?: strings["cloud_manager.request_failed"]
+        }
         else -> strings["cloud_manager.sync_failed_check"]
     }
 

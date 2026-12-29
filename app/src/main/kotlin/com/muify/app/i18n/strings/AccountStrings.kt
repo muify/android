@@ -168,6 +168,14 @@ internal val accountStrings: Map<String, Pair<String, String>> = mapOf(
         "این حساب در حال حاضر اجازه انجام این کار را ندارد.",
         "This account can't do that right now.",
     ),
+    "account.error.plan_required" to l10n(
+        "این قابلیت به اشتراک پریمیوم نیاز دارد.",
+        "This feature needs a Premium subscription.",
+    ),
+    "account.error.download_quota" to l10n(
+        "سهمیهٔ دانلود شما تمام شده است.",
+        "Your download allowance is used up.",
+    ),
     "account.error.not_found" to l10n(
         "منبع حساب کاربری درخواستی پیدا نشد.",
         "The requested account resource wasn't found.",
