@@ -15,8 +15,8 @@ android {
         applicationId = "com.muify.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.3.2"
+        versionCode = 13
+        versionName = "1.3.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "UPDATE_REPO", "\"muify/android\"")

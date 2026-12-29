@@ -55,6 +55,29 @@ fun resolveTrackCloudUiState(
     }
 }
 
+/** True when the cloud archive already holds playable audio for [track]. */
+fun trackHasCloudAudio(track: Track): Boolean {
+    val cloudTrackId = track.cloudTrackId?.trim().orEmpty()
+    if (cloudTrackId.isEmpty()) return false
+    if (track.cloudAudioAvailable) return true
+    return track.cloudAudioStatus.trim().equals("available", ignoreCase = true)
+}
+
+/**
+ * True when the empty-cloud "Cloud Request" indicator should appear for a song:
+ * the cloud archive is connected but does not hold this track yet. Once the archive has it
+ * this becomes false and the indicator disappears.
+ */
+fun trackNeedsCloudRequest(track: Track, cloudEnabled: Boolean): Boolean =
+    cloudEnabled && !trackHasCloudAudio(track)
+
+/**
+ * True when an album still needs a Cloud Request: the cloud archive is connected and at least
+ * one of its tracks is not archived yet. Disappears once the cloud holds the whole album.
+ */
+fun albumNeedsCloudRequest(tracks: List<Track>, cloudEnabled: Boolean): Boolean =
+    cloudEnabled && tracks.any { !trackHasCloudAudio(it) }
+
 /** What tapping a track should do: play (local or cloud stream), queue in cloud, or nothing. */
 enum class TrackActivationAction { PLAY, QUEUE_CLOUD, NONE }
 

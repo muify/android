@@ -550,6 +550,7 @@ fun SearchScreen(
                 smartByTrack = smartDownloads,
                 cloudStateFor = { track -> vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]) },
                 cloudProgressFor = { track -> cloudOfflineStates.value[track.id]?.progress },
+                cloudRequestFor = { track -> vm.trackCloudRequest(track) },
                 archiveState = archiveState,
                 catalogState = catalogState,
                 catalogOpening = catalogOpening,
@@ -838,6 +839,7 @@ private fun SearchResultsContent(
     smartByTrack: Map<String, SmartDownloadState>,
     cloudStateFor: (Track) -> TrackCloudUiState,
     cloudProgressFor: (Track) -> Float?,
+    cloudRequestFor: (Track) -> Boolean,
     archiveState: ArchiveUiState,
     catalogState: CatalogUiState,
     catalogOpening: String?,
@@ -966,6 +968,7 @@ private fun SearchResultsContent(
                 smartByTrack = smartByTrack,
                 cloudStateFor = cloudStateFor,
                 cloudProgressFor = cloudProgressFor,
+                cloudRequestFor = cloudRequestFor,
                 onOpenTrack = onOpenTrack,
                 onTrackMenu = onTrackMenu,
                 onDownloadTrack = onDownloadTrack,
@@ -1071,6 +1074,7 @@ private fun LazyListScope.songsSection(
     smartByTrack: Map<String, SmartDownloadState>,
     cloudStateFor: (Track) -> TrackCloudUiState,
     cloudProgressFor: (Track) -> Float?,
+    cloudRequestFor: (Track) -> Boolean,
     onOpenTrack: (Track) -> Unit,
     onTrackMenu: (Track) -> Unit,
     onDownloadTrack: (Track) -> Unit,
@@ -1099,6 +1103,7 @@ private fun LazyListScope.songsSection(
             smartDownload = smartByTrack[track.id],
             cloudState = cloudStateFor(track),
             cloudProgress = cloudProgressFor(track),
+            cloudRequest = cloudRequestFor(track),
         )
     }
 }

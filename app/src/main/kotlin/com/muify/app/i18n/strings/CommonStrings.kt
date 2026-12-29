@@ -112,6 +112,7 @@ internal val commonStrings: Map<String, Pair<String, String>> = mapOf(
     "track_row.queued_in_cloud" to l10n("در صف فضای ابری", "Queued in cloud"),
     "track_row.unavailable_in_cloud" to l10n("در فضای ابری موجود نیست", "Unavailable in cloud"),
     "track_row.needs_download" to l10n("نیاز به دانلود", "Needs download"),
+    "cloud.request" to l10n("Cloud Request", "Cloud Request"),
     "track_row.download_to_device" to l10n("دانلود %1\$s روی دستگاه", "Download %1\$s to device"),
     "track_row.more_options_for" to l10n("گزینه‌های بیشتر برای %1\$s", "More options for %1\$s"),
 

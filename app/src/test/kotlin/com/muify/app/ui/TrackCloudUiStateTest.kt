@@ -173,6 +173,37 @@ class TrackCloudUiStateTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Cloud Request indicator helpers (empty cloud beside download buttons)
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `track has cloud audio only when linked and available`() {
+        assertTrue(trackHasCloudAudio(track(cloudAudioAvailable = true, cloudAudioStatus = "available")))
+        assertTrue(trackHasCloudAudio(track(cloudAudioAvailable = false, cloudAudioStatus = " AVAILABLE ")))
+        assertEquals(false, trackHasCloudAudio(track(cloudTrackId = null, cloudAudioAvailable = true)))
+        assertEquals(false, trackHasCloudAudio(track(cloudAudioStatus = "queued")))
+        assertEquals(false, trackHasCloudAudio(track(cloudAudioStatus = "none")))
+    }
+
+    @Test
+    fun `song needs Cloud Request only when cloud is connected and lacks audio`() {
+        assertTrue(trackNeedsCloudRequest(track(), cloudEnabled = true))
+        assertTrue(trackNeedsCloudRequest(track(cloudAudioStatus = "queued"), cloudEnabled = true))
+        assertEquals(false, trackNeedsCloudRequest(track(cloudAudioAvailable = true), cloudEnabled = true))
+        assertEquals(false, trackNeedsCloudRequest(track(), cloudEnabled = false))
+    }
+
+    @Test
+    fun `album needs Cloud Request until every track is in the cloud`() {
+        val ready = track(id = "a", cloudAudioAvailable = true, cloudAudioStatus = "available")
+        val missing = track(id = "b")
+        assertEquals(false, albumNeedsCloudRequest(listOf(ready, ready.copy(id = "c")), cloudEnabled = true))
+        assertTrue(albumNeedsCloudRequest(listOf(ready, missing), cloudEnabled = true))
+        assertEquals(false, albumNeedsCloudRequest(listOf(missing), cloudEnabled = false))
+        assertEquals(false, albumNeedsCloudRequest(emptyList(), cloudEnabled = true))
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // resolveTrackActivation: tap rules (play, queue in cloud, nothing)
     // ---------------------------------------------------------------------------------------------
 

@@ -66,6 +66,7 @@ import com.muify.app.model.Playlist
 import com.muify.app.model.Track
 import com.muify.app.ui.LocalOpenSearch
 import com.muify.app.ui.components.CircleOutlineButton
+import com.muify.app.ui.components.CloudRequestBadge
 import com.muify.app.ui.components.CoverArt
 import com.muify.app.ui.components.CoverCard
 import com.muify.app.ui.components.IconButton48
@@ -421,6 +422,7 @@ internal fun DetailActionsRow(
     shuffleActive: Boolean = false,
     onDownload: (() -> Unit)? = null,
     downloadContentDescription: String? = null,
+    cloudRequest: Boolean = false,
 ) {
     val strings = LocalStrings.current
     Row(
@@ -448,6 +450,9 @@ internal fun DetailActionsRow(
                 contentDescription = downloadContentDescription ?: strings["detail.download_all"],
                 onClick = onDownload,
             )
+        }
+        if (cloudRequest) {
+            CloudRequestBadge(showLabel = true)
         }
     }
 }

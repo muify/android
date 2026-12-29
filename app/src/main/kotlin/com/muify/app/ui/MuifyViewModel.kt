@@ -945,6 +945,18 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    /** True while the connected cloud archive lacks this song's audio (shows Cloud Request). */
+    fun trackCloudRequest(track: Track): Boolean {
+        val cloud = library.value.cloud
+        return trackNeedsCloudRequest(track, cloudEnabled = cloud.enabled && cloud.token.isNotBlank())
+    }
+
+    /** True while the connected cloud archive lacks any track of this album (shows Cloud Request). */
+    fun albumCloudRequest(tracks: List<Track>): Boolean {
+        val cloud = library.value.cloud
+        return albumNeedsCloudRequest(tracks, cloudEnabled = cloud.enabled && cloud.token.isNotBlank())
+    }
+
     /** Clears streamed-audio cache entries off the main thread (offline downloads untouched). */
     suspend fun clearStreamCache() {
         withContext(Dispatchers.IO) { CloudStreamCache.clear(container.appContext) }

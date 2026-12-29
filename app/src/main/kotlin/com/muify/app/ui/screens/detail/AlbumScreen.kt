@@ -241,6 +241,8 @@ fun AlbumScreen(
                         onShuffle = { vm.playAlbum(album.id, shuffled = true) },
                         shuffleActive = shufflingContext,
                         onDownload = onDownload,
+                        cloudRequest = onDownload != null && downloadCandidates.isNotEmpty() &&
+                            vm.albumCloudRequest(downloadCandidates),
                     )
                     if (downloadCandidates.isNotEmpty() && !tracklistLoading) {
                         Spacer(Modifier.height(10.dp))
@@ -307,6 +309,7 @@ fun AlbumScreen(
                     smartDownload = smartDownloads[track.id],
                     cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
                     cloudProgress = cloudOfflineStates.value[track.id]?.progress,
+                    cloudRequest = vm.trackCloudRequest(track),
                 )
             }
 

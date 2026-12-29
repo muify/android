@@ -100,6 +100,7 @@ fun MuifyTrackRow(
     smartDownload: SmartDownloadState? = null,
     cloudState: TrackCloudUiState? = null,
     cloudProgress: Float? = null,
+    cloudRequest: Boolean = false,
     showArtist: Boolean = true,
     dragHandle: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -286,6 +287,7 @@ fun MuifyTrackRow(
                     smartDownload = smartDownload,
                     cloudState = cloudState,
                     cloudProgress = cloudProgress,
+                    cloudRequest = cloudRequest,
                     onMoreClick = onMoreClick,
                     onDownloadClick = onDownloadClick,
                     dragHandle = dragHandle,
@@ -434,6 +436,7 @@ private fun TrackRowTrailing(
     smartDownload: SmartDownloadState?,
     cloudState: TrackCloudUiState?,
     cloudProgress: Float?,
+    cloudRequest: Boolean,
     onMoreClick: () -> Unit,
     onDownloadClick: (() -> Unit)?,
     dragHandle: (@Composable () -> Unit)?,
@@ -598,6 +601,12 @@ private fun TrackRowTrailing(
             cloudState != TrackCloudUiState.OFFLINE_QUEUED &&
             cloudState != TrackCloudUiState.OFFLINE_DOWNLOADING
         ) {
+            if (cloudRequest) {
+                CloudRequestBadge(
+                    showLabel = false,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
             IconButton48(
                 icon = Icons.Rounded.Download,
                 contentDescription = strings.format("track_row.download_to_device", track.title),

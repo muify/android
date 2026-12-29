@@ -443,6 +443,7 @@ fun ArtistScreen(
                         smartDownload = smartDownloads[track.id],
                         cloudState = vm.trackCloudUiState(track, cloudOfflineStates.value[track.id]),
                         cloudProgress = cloudOfflineStates.value[track.id]?.progress,
+                        cloudRequest = vm.trackCloudRequest(track),
                     )
                 }
                 if (sortedTracks.size > 5) {
