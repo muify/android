@@ -4,7 +4,7 @@ A local-first, offline music player for Android. Muify keeps your library on you
 audio you own or legally download, and never asks for an account. No ads, no streaming service
 integration, no telemetry.
 
-Built with Kotlin, Jetpack Compose, and Media3. Version **1.3.1**.
+Built with Kotlin, Jetpack Compose, and Media3. Version **1.3.2**.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="Home" />
