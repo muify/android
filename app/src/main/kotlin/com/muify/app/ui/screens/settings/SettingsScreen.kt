@@ -26,9 +26,10 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -38,8 +39,8 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -76,12 +77,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muify.app.BuildConfig
+import com.muify.app.cloud.AccountPlan
+import com.muify.app.cloud.AccountState
 import com.muify.app.debug.Diagnostics
 import com.muify.app.enrich.EnrichmentProgress
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.DownloadStatus
 import com.muify.app.ui.LocalOverlays
 import com.muify.app.ui.MuifyViewModel
 import com.muify.app.ui.StorageSummary
+import com.muify.app.ui.components.MuifyBrandMark
 import com.muify.app.ui.components.MuifyPillButton
 import com.muify.app.ui.components.MuifyTextButton
 import com.muify.app.ui.components.ScreenTopBar
@@ -95,36 +102,35 @@ import com.muify.app.update.UpdateState
 /** Item index of the "Software updates" header in the LazyColumn below (hero + 3 sections precede it). */
 private const val UpdatesHeaderItemIndex = 7
 
-private const val QualitySubtitle =
-    "Applies when a source offers multiple qualities; Internet Archive items use their uploaded MP3."
+private val QualityValues = listOf("normal", "high", "very_high")
 
-private data class QualityOption(val value: String, val label: String)
+/** Localized label for a persisted quality value; unknown values fall back to "high". */
+private fun qualityLabel(value: String, strings: AppStrings): String = when (value) {
+    "normal" -> strings["settings.quality.option_normal"]
+    "very_high" -> strings["settings.quality.option_very_high"]
+    else -> strings["settings.quality.option_high"]
+}
 
-private val QualityOptions = listOf(
-    QualityOption("normal", "Normal (128 kbps)"),
-    QualityOption("high", "High (160 kbps)"),
-    QualityOption("very_high", "Very high (320 kbps)"),
+private fun qualityOptions(strings: AppStrings): List<Pair<String, String>> =
+    QualityValues.map { it to qualityLabel(it, strings) }
+
+private fun sampleLicencesBody(strings: AppStrings): List<String> = listOf(
+    strings["settings.sample_licences.line_1"],
+    strings["settings.sample_licences.line_2"],
+    strings["settings.sample_licences.line_3"],
+    strings["settings.sample_licences.line_4"],
+    strings["settings.sample_licences.line_5"],
 )
 
-private fun qualityLabel(value: String): String =
-    QualityOptions.firstOrNull { it.value == value }?.label ?: QualityOptions[1].label
-
-private val SampleLicencesBody = listOf(
-    "Bundled starter library",
-    "“The Run” by Kai Engel — Creative Commons Attribution 3.0 Unported (CC BY 3.0). Source: archive.org/details/KaiEngelTheRun",
-    "“Audionautix: Acoustic” by Jason Shaw (Audionautix) — Creative Commons Attribution 3.0 United States (CC BY 3.0 US). Source: archive.org/details/Audionautix_Acoustic-9870",
-    "Both releases were re-encoded to 128 kbps MP3 for the offline starter library. Attribution is stored with each track in the app and in assets/licenses/SAMPLE_MUSIC_LICENSES.md.",
-    "Tracks downloaded from the Internet Archive keep their own licence metadata, which is supplied by uploaders. Open Track info on any track to see its licence and attribution.",
-)
-
-private val OssLicencesBody = listOf(
-    "Figtree font — SIL Open Font License 1.1 (Erik Kennedy)",
-    "Jetpack Compose, Media3 / ExoPlayer, AndroidX — Apache License 2.0",
-    "OkHttp — Apache License 2.0",
-    "Coil — Apache License 2.0",
-    "kotlinx.coroutines & kotlinx.serialization — Apache License 2.0",
-    "libtorrent4j — MIT License (optional torrent support)",
-    "Lyrics are provided via lrclib.net; see lrclib.net for its terms.",
+private fun ossLicencesBody(strings: AppStrings): List<String> = listOf(
+    strings["settings.oss_licences.line_1"],
+    strings["settings.oss_licences.line_1b"],
+    strings["settings.oss_licences.line_2"],
+    strings["settings.oss_licences.line_3"],
+    strings["settings.oss_licences.line_4"],
+    strings["settings.oss_licences.line_5"],
+    strings["settings.oss_licences.line_6"],
+    strings["settings.oss_licences.line_7"],
 )
 
 @Composable
@@ -134,8 +140,10 @@ fun SettingsScreen(
     onOpenDownloads: () -> Unit,
     onOpenSources: () -> Unit,
     section: String? = null,
+    onOpenAccount: () -> Unit,
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
+    val accountState by vm.accountState.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val enrichment by vm.enrichmentProgress.collectAsStateWithLifecycle()
@@ -143,6 +151,7 @@ fun SettingsScreen(
     val overlays = LocalOverlays.current
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
+    val s = LocalStrings.current
     val settings = library.settings
     val listState = rememberLazyListState()
 
@@ -155,6 +164,7 @@ fun SettingsScreen(
 
     var summary by remember { mutableStateOf<StorageSummary?>(null) }
     var showQualityDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
     var showLicencesDialog by remember { mutableStateOf(false) }
     var showOssDialog by remember { mutableStateOf(false) }
 
@@ -169,7 +179,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(MuifyColors.Base),
     ) {
-        ScreenTopBar(title = "Settings", onBack = onBack)
+        ScreenTopBar(title = s["common.settings"], onBack = onBack)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -183,20 +193,69 @@ fun SettingsScreen(
                 )
             }
 
+            // ----- Account ----------------------------------------------------------------
+            item(key = "label-account") { SettingsSectionLabel(s["settings.section.account"]) }
+            item(key = "group-account") {
+                SettingsGroupCard {
+                    val title = s["settings.account.title"]
+                    val subtitle = when (val state = accountState) {
+                        is AccountState.SignedIn -> {
+                            val email = state.email.ifBlank { state.user.email }
+                            val planLabel = s[
+                                if (state.plan == AccountPlan.MEMBER) "account.plan.member" else "account.plan.free",
+                            ]
+                            s.format(
+                                "settings.account.signed_in_subtitle",
+                                email.ifBlank { s["settings.account.signed_in"] },
+                                planLabel,
+                            )
+                        }
+                        AccountState.Loading -> s["settings.account.checking_session"]
+                        AccountState.SessionExpired -> s["settings.account.session_expired"]
+                        is AccountState.Error -> s["settings.account.sign_in_cloud"]
+                        AccountState.SignedOut -> s["settings.account.sign_in_or_create"]
+                        else -> s["settings.account.sign_in_or_create"]
+                    }
+                    SettingsRow(
+                        icon = Icons.Rounded.Person,
+                        title = title,
+                        subtitle = subtitle,
+                        onClick = onOpenAccount,
+                    )
+                }
+            }
+
+            // ----- Preferences ------------------------------------------------------------
+            item(key = "label-preferences") { SettingsSectionLabel(s["settings.section.preferences"]) }
+            item(key = "group-preferences") {
+                SettingsGroupCard {
+                    SettingsRow(
+                        icon = Icons.Rounded.Language,
+                        title = s["settings.language_title"],
+                        subtitle = AppLanguage.displayName(settings.language),
+                        onClick = { showLanguageDialog = true },
+                    )
+                }
+            }
+
             // ----- Library ----------------------------------------------------------------
-            item(key = "label-library") { SettingsSectionLabel("Library") }
+            item(key = "label-library") { SettingsSectionLabel(s["settings.section.library"]) }
             item(key = "group-library") {
                 SettingsGroupCard {
                     val storageSummary = summary
                     val storageSubtitle = if (storageSummary == null) {
-                        "Calculating storage…"
+                        s["settings.storage.calculating"]
                     } else {
-                        val tracksLabel = if (storageSummary.downloadedTracks == 1) "track" else "tracks"
-                        "${storageSummary.downloadedTracks} $tracksLabel • ${formatBytes(storageSummary.totalBytes)} stored privately on this device"
+                        s.plural(
+                            storageSummary.downloadedTracks,
+                            "settings.storage.subtitle.one",
+                            "settings.storage.subtitle.many",
+                            formatBytes(storageSummary.totalBytes),
+                        )
                     }
                     SettingsRow(
                         icon = Icons.Rounded.Folder,
-                        title = "Storage",
+                        title = s["settings.storage.title"],
                         subtitle = storageSubtitle,
                     )
                     SettingsGroupDivider()
@@ -205,43 +264,46 @@ fun SettingsScreen(
                         it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELLED
                     }
                     val downloadSubtitle = when {
-                        activeCount > 0 && failedCount > 0 -> "$activeCount active • $failedCount failed"
-                        activeCount > 0 -> "$activeCount active"
-                        failedCount > 0 -> "No active downloads • $failedCount failed"
-                        completedDownloads > 0 -> "No active downloads • $completedDownloads completed"
-                        else -> "No active downloads"
+                        activeCount > 0 && failedCount > 0 ->
+                            s.format("settings.downloads_summary.active_and_failed", activeCount, failedCount)
+                        activeCount > 0 -> s.format("settings.downloads_summary.active", activeCount)
+                        failedCount > 0 ->
+                            s.format("settings.downloads_summary.none_active_failed", failedCount)
+                        completedDownloads > 0 ->
+                            s.format("settings.downloads_summary.none_active_completed", completedDownloads)
+                        else -> s["settings.downloads_summary.none_active"]
                     }
                     SettingsRow(
                         icon = Icons.Rounded.Download,
-                        title = "Downloads",
+                        title = s["downloads.title"],
                         subtitle = downloadSubtitle,
                         onClick = onOpenDownloads,
                     )
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.TravelExplore,
-                        title = "Music sources",
-                        subtitle = "Internet Archive, local files, direct links",
+                        title = s["settings.music_sources.title"],
+                        subtitle = s["settings.music_sources.subtitle"],
                         onClick = onOpenSources,
                     )
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.AddCircle,
-                        title = "Add or import music",
-                        subtitle = "Files, Spotify export, or a direct link",
+                        title = s["settings.add_music.title"],
+                        subtitle = s["settings.add_music.subtitle"],
                         onClick = { overlays.addMusicOpen = true },
                     )
                 }
             }
 
             // ----- Playback & downloads ---------------------------------------------------
-            item(key = "label-playback") { SettingsSectionLabel("Playback & downloads") }
+            item(key = "label-playback") { SettingsSectionLabel(s["settings.section.playback"]) }
             item(key = "group-playback") {
                 SettingsGroupCard {
                     SettingsRow(
                         icon = Icons.Rounded.DownloadDone,
-                        title = "Download using Wi-Fi only",
-                        subtitle = "Pause downloads on mobile data; tap retry after connecting to Wi-Fi",
+                        title = s["settings.wifi_only.title"],
+                        subtitle = s["settings.wifi_only.subtitle"],
                         trailing = {
                             SettingsSwitch(
                                 checked = settings.downloadOverWifiOnly,
@@ -251,17 +313,17 @@ fun SettingsScreen(
                             )
                         },
                         onClick = {
-                            vm.updateSettings { s -> s.copy(downloadOverWifiOnly = !s.downloadOverWifiOnly) }
+                            vm.updateSettings { current -> current.copy(downloadOverWifiOnly = !current.downloadOverWifiOnly) }
                         },
                     )
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.GraphicEq,
-                        title = "Download quality",
-                        subtitle = QualitySubtitle,
+                        title = s["settings.quality.title"],
+                        subtitle = s["settings.quality.row_subtitle"],
                         trailing = {
                             Text(
-                                text = qualityLabel(settings.downloadQuality),
+                                text = qualityLabel(settings.downloadQuality, s),
                                 style = MuifyType.BodySmall.copy(fontSize = 14.sp),
                                 color = MuifyColors.TextSecondary,
                                 maxLines = 1,
@@ -273,11 +335,11 @@ fun SettingsScreen(
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.HighQuality,
-                        title = "Lossless audio quality",
+                        title = s["settings.lossless.title"],
                         subtitle = if (settings.losslessAudio) {
-                            "On — same-format queues keep native sample rate and bit depth; mixed-format queues automatically use the seamless 48 kHz medley chain."
+                            s["settings.lossless.on"]
                         } else {
-                            "Off — every queue uses the normalized 48 kHz / 16-bit stereo seamless medley chain."
+                            s["settings.lossless.off"]
                         },
                         trailing = {
                             SettingsSwitch(
@@ -288,14 +350,14 @@ fun SettingsScreen(
                             )
                         },
                         onClick = {
-                            vm.updateSettings { s -> s.copy(losslessAudio = !s.losslessAudio) }
+                            vm.updateSettings { current -> current.copy(losslessAudio = !current.losslessAudio) }
                         },
                     )
                 }
             }
 
             // ----- Library enrichment -----------------------------------------------------
-            item(key = "label-enrichment") { SettingsSectionLabel("Library enrichment") }
+            item(key = "label-enrichment") { SettingsSectionLabel(s["settings.section.enrichment"]) }
             item(key = "group-enrichment") {
                 SettingsGroupCard {
                     EnrichmentStatusBlock(
@@ -305,40 +367,45 @@ fun SettingsScreen(
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Refresh,
-                        title = "Enrich missing metadata",
-                        subtitle = "Fill missing artwork, durations and tags across your library",
+                        title = s["settings.enrich_missing.title"],
+                        subtitle = s["settings.enrich_missing.subtitle"],
                         onClick = { vm.enrichLibraryMissing() },
                     )
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.TravelExplore,
-                        title = "Metadata providers",
-                        subtitle = "MusicBrainz, Wikipedia, Deezer, iTunes, LRCLIB and more",
+                        title = s["settings.metadata_providers.title"],
+                        subtitle = s["settings.metadata_providers.subtitle"],
                         onClick = onOpenSources,
                     )
                 }
             }
 
             // ----- Software updates -------------------------------------------------------
-            item(key = "label-updates") { SettingsSectionLabel("Software updates") }
+            item(key = "label-updates") { SettingsSectionLabel(s["settings.section.updates"]) }
             item(key = "group-updates") {
                 SettingsGroupCard {
                     val busy = update.checking || update.downloading
                     val updateSubtitle = when {
-                        update.checking -> "Checking GitHub Releases…"
-                        update.downloading -> "Downloading Muify ${update.available?.version.orEmpty()}… ${update.progress ?: 0}%"
+                        update.checking -> s["settings.update.checking"]
+                        update.downloading -> s.format(
+                            "settings.update.downloading",
+                            update.available?.version.orEmpty(),
+                            update.progress ?: 0,
+                        )
                         update.available != null && update.downloaded ->
-                            "Muify ${update.available!!.version} is ready to install"
-                        update.available != null -> "Muify ${update.available!!.version} is available"
+                            s.format("settings.update.ready", update.available!!.version)
+                        update.available != null ->
+                            s.format("settings.update.available", update.available!!.version)
                         update.installNeedsPermission ->
-                            "Allow installs from Muify, then tap Install update"
+                            s["settings.update.needs_permission_summary"]
                         update.error != null -> update.error
-                        update.upToDate -> "You're on the latest version"
-                        else -> "Version ${BuildConfig.VERSION_NAME} • get the latest APK from GitHub Releases"
+                        update.upToDate -> s["settings.update.up_to_date"]
+                        else -> s.format("settings.update.current_version", BuildConfig.VERSION_NAME)
                     }
                     SettingsRow(
                         icon = Icons.Rounded.SystemUpdateAlt,
-                        title = "Check for updates",
+                        title = s["settings.update.check_title"],
                         subtitle = updateSubtitle,
                         trailing = if (busy) {
                             {
@@ -373,12 +440,12 @@ fun SettingsScreen(
             }
 
             // ----- About ------------------------------------------------------------------
-            item(key = "label-about") { SettingsSectionLabel("About") }
+            item(key = "label-about") { SettingsSectionLabel(s["settings.section.about"]) }
             item(key = "group-about") {
                 SettingsGroupCard {
                     SettingsRow(
                         icon = Icons.Rounded.Info,
-                        title = "App version",
+                        title = s["settings.about.app_version"],
                         trailing = {
                             Text(
                                 text = BuildConfig.VERSION_NAME,
@@ -389,8 +456,8 @@ fun SettingsScreen(
                     )
                     SettingsGroupDivider()
                     SettingsRow(
-                        icon = Icons.Rounded.OpenInNew,
-                        title = "Source code",
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        title = s["settings.about.source_code"],
                         subtitle = "github.com/muify/android",
                         onClick = {
                             runCatching { uriHandler.openUri(BuildConfig.SOURCE_URL) }
@@ -399,29 +466,29 @@ fun SettingsScreen(
                     SettingsGroupDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Album,
-                        title = "Sample music licences",
+                        title = s["settings.about.sample_licences"],
                         onClick = { showLicencesDialog = true },
                     )
                     SettingsGroupDivider()
                     SettingsRow(
-                        icon = Icons.Rounded.Article,
-                        title = "Open-source licences",
+                        icon = Icons.AutoMirrored.Rounded.Article,
+                        title = s["settings.about.oss_licences"],
                         onClick = { showOssDialog = true },
                     )
                 }
             }
 
             // ----- Diagnostics ------------------------------------------------------------
-            item(key = "label-diagnostics") { SettingsSectionLabel("Diagnostics") }
+            item(key = "label-diagnostics") { SettingsSectionLabel(s["settings.section.diagnostics"]) }
             item(key = "group-diagnostics") {
                 SettingsGroupCard {
                     SettingsRow(
                         icon = Icons.Rounded.BugReport,
-                        title = "Debug logging",
+                        title = s["settings.debug_logging.title"],
                         subtitle = if (settings.debugLoggingEnabled) {
-                            "On — records crash, playback and cloud sync events on this device. No background polling; share the log when needed."
+                            s["settings.debug_logging.on"]
                         } else {
-                            "Off — turn on to save local crash, playback and cloud sync logs for troubleshooting. Low battery impact."
+                            s["settings.debug_logging.off"]
                         },
                         trailing = {
                             SettingsSwitch(
@@ -439,11 +506,15 @@ fun SettingsScreen(
                         SettingsGroupDivider()
                         SettingsRow(
                             icon = Icons.Rounded.Share,
-                            title = "Share debug log",
-                            subtitle = "Exports muify-debug.log and the last crash report. Also at Android/data/com.muify.app/files/debug-logs/",
+                            title = s["settings.share_debug_log.title"],
+                            subtitle = s["settings.share_debug_log.subtitle"],
                             onClick = {
                                 if (!Diagnostics.shareLog(context)) {
-                                    Toast.makeText(context, "Couldn't share the debug log", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        s["settings.share_debug_log.failed"],
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                             },
                         )
@@ -453,7 +524,7 @@ fun SettingsScreen(
 
             item(key = "footer") {
                 Text(
-                    text = "Muify is a local-first, offline music player. No account, no streaming, no ads, no telemetry. Your library stays on this device. Muify is not affiliated with Spotify.",
+                    text = s["settings.footer"],
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier
@@ -474,17 +545,27 @@ fun SettingsScreen(
             onDismiss = { showQualityDialog = false },
         )
     }
+    if (showLanguageDialog) {
+        LanguageDialog(
+            selected = settings.language,
+            onSelect = { value ->
+                vm.updateSettings { it.copy(language = AppLanguage.normalize(value)) }
+                showLanguageDialog = false
+            },
+            onDismiss = { showLanguageDialog = false },
+        )
+    }
     if (showLicencesDialog) {
         InfoDialog(
-            title = "Sample music licences",
-            bodyLines = SampleLicencesBody,
+            title = s["settings.about.sample_licences"],
+            bodyLines = sampleLicencesBody(s),
             onDismiss = { showLicencesDialog = false },
         )
     }
     if (showOssDialog) {
         InfoDialog(
-            title = "Open-source licences",
-            bodyLines = OssLicencesBody,
+            title = s["settings.about.oss_licences"],
+            bodyLines = ossLicencesBody(s),
             onDismiss = { showOssDialog = false },
         )
     }
@@ -496,6 +577,7 @@ private fun SettingsHeroCard(
     summary: StorageSummary?,
     updateAvailable: Boolean,
 ) {
+    val s = LocalStrings.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -522,12 +604,7 @@ private fun SettingsHeroCard(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = MuifyColors.Black,
-                        modifier = Modifier.size(30.dp),
-                    )
+                    MuifyBrandMark(size = 30.dp)
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -538,25 +615,29 @@ private fun SettingsHeroCard(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Private, local-first music",
+                        text = s["settings.hero.tagline"],
                         style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
                         color = MuifyColors.TextSecondary,
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 HeroBadge(
-                    text = if (updateAvailable) "Update" else "v${BuildConfig.VERSION_NAME}",
+                    text = if (updateAvailable) s["settings.hero.update_badge"] else "v${BuildConfig.VERSION_NAME}",
                     highlighted = updateAvailable,
                 )
             }
             Spacer(Modifier.height(14.dp))
             val summaryText = when {
                 summary != null -> {
-                    val count = if (trackCount == 1) "1 track" else "$trackCount tracks"
-                    "$count • ${formatBytes(summary.totalBytes)} on this device"
+                    val count = s.plural(trackCount, "common.count.track.one", "common.count.track.many")
+                    s.format("settings.hero.summary_with_storage", count, formatBytes(summary.totalBytes))
                 }
-                trackCount > 0 -> if (trackCount == 1) "1 track on this device" else "$trackCount tracks on this device"
-                else -> "Your library is empty — add music to get started"
+                trackCount > 0 -> s.plural(
+                    trackCount,
+                    "settings.hero.tracks_on_device.one",
+                    "settings.hero.tracks_on_device.many",
+                )
+                else -> s["settings.hero.empty"]
             }
             Text(
                 text = summaryText,
@@ -566,7 +647,7 @@ private fun SettingsHeroCard(
             if (updateAvailable) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "A new version is available — see Software updates below.",
+                    text = s["settings.hero.update_available"],
                     style = MuifyType.Caption,
                     color = MuifyColors.Green,
                 )
@@ -632,6 +713,7 @@ private fun EnrichmentStatusBlock(
     progress: EnrichmentProgress,
     onCancel: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val running = progress.running
     Row(
         modifier = Modifier
@@ -650,7 +732,7 @@ private fun EnrichmentStatusBlock(
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Library enrichment",
+                text = s["settings.enrichment.title"],
                 style = MuifyType.RowTitle,
                 color = MuifyColors.TextPrimary,
                 maxLines = 2,
@@ -658,7 +740,7 @@ private fun EnrichmentStatusBlock(
             )
             Spacer(Modifier.height(2.dp))
             if (running) {
-                val phase = progress.phase.ifBlank { "Enriching library" }
+                val phase = progress.phase.ifBlank { s["settings.enrichment.phase_fallback"] }
                 Text(
                     text = phase,
                     style = MuifyType.Caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
@@ -707,18 +789,18 @@ private fun EnrichmentStatusBlock(
                         text = if (progress.total > 0) {
                             "${progress.processed} / ${progress.total}"
                         } else {
-                            "${progress.processed} processed"
+                            s.format("settings.enrichment.processed", progress.processed)
                         },
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
-                    MuifyTextButton(text = "Cancel", onClick = onCancel)
+                    MuifyTextButton(text = s["common.cancel"], onClick = onCancel)
                 }
             } else {
                 Text(
-                    text = "Covers, durations, genres, bios and discographies from public sources",
+                    text = s["settings.enrichment.description"],
                     style = MuifyType.Caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
                     color = MuifyColors.TextSecondary,
                 )
@@ -726,7 +808,7 @@ private fun EnrichmentStatusBlock(
                 if (summary != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = enrichmentSummaryLine(summary),
+                        text = enrichmentSummaryLine(summary, s),
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                     )
@@ -752,6 +834,7 @@ private fun UpdateAvailableBlock(
     onInstall: () -> Unit,
     onOpenRelease: (() -> Unit)?,
 ) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -783,7 +866,7 @@ private fun UpdateAvailableBlock(
                 )
                 Spacer(Modifier.height(2.dp))
                 val meta = buildString {
-                    append("Version ${info.version}")
+                    append(s.format("settings.update.version_label", info.version))
                     if (info.apkSizeBytes > 0L) append(" • ${formatBytes(info.apkSizeBytes)}")
                     append(" • GitHub Releases")
                 }
@@ -799,7 +882,7 @@ private fun UpdateAvailableBlock(
                 Spacer(Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Downloaded",
+                    contentDescription = s["common.downloaded"],
                     tint = MuifyColors.Green,
                     modifier = Modifier.size(22.dp),
                 )
@@ -829,7 +912,7 @@ private fun UpdateAvailableBlock(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Downloading update… $percent%",
+                text = s.format("settings.update.downloading_update", percent),
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
             )
@@ -846,7 +929,7 @@ private fun UpdateAvailableBlock(
         if (state.installNeedsPermission) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Android asks you to allow installs from Muify once. Enable it in the system screen, come back and tap Install update.",
+                text = s["settings.update.install_permission_help"],
                 style = MuifyType.Caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
                 color = MuifyColors.Warning,
             )
@@ -858,16 +941,16 @@ private fun UpdateAvailableBlock(
         ) {
             MuifyPillButton(
                 text = when {
-                    state.downloading -> "Downloading…"
-                    state.downloaded -> "Install update"
-                    else -> "Download update"
+                    state.downloading -> s["common.downloading"]
+                    state.downloaded -> s["settings.update.install_button"]
+                    else -> s["settings.update.download_button"]
                 },
                 onClick = { if (state.downloaded) onInstall() else onDownload() },
                 enabled = !state.downloading,
             )
             if (onOpenRelease != null) {
                 MuifyTextButton(
-                    text = "Release notes",
+                    text = s["settings.update.release_notes"],
                     onClick = onOpenRelease,
                 )
             }
@@ -881,6 +964,7 @@ private fun QualityDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -901,7 +985,7 @@ private fun QualityDialog(
                     .padding(vertical = 20.dp),
             ) {
                 Text(
-                    text = "Download quality",
+                    text = s["settings.quality.title"],
                     style = MuifyType.SheetTitle,
                     color = MuifyColors.TextPrimary,
                     modifier = Modifier
@@ -910,7 +994,7 @@ private fun QualityDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Applies when a source offers multiple qualities. Internet Archive items use their uploaded MP3.",
+                    text = s["settings.quality.dialog_subtitle"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 24.dp),
@@ -921,8 +1005,8 @@ private fun QualityDialog(
                         .padding(horizontal = 8.dp)
                         .selectableGroup(),
                 ) {
-                    QualityOptions.forEach { option ->
-                        val isSelected = option.value == selected
+                    qualityOptions(s).forEach { (value, label) ->
+                        val isSelected = value == selected
                         val interactionSource = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
@@ -934,7 +1018,7 @@ private fun QualityDialog(
                                     interactionSource = interactionSource,
                                     indication = ripple(color = Color.White),
                                     role = Role.RadioButton,
-                                    onClick = { onSelect(option.value) },
+                                    onClick = { onSelect(value) },
                                 )
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -951,7 +1035,7 @@ private fun QualityDialog(
                             )
                             Spacer(Modifier.width(16.dp))
                             Text(
-                                text = option.label,
+                                text = label,
                                 style = MuifyType.RowTitle,
                                 color = MuifyColors.TextPrimary,
                                 modifier = Modifier.weight(1f),
@@ -967,7 +1051,114 @@ private fun QualityDialog(
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     MuifyPillButton(
-                        text = "Close",
+                        text = s["common.close"],
+                        onClick = onDismiss,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Language picker mirroring [QualityDialog]. Options show each language's native name so a
+ * Persian-only reader can still find English and vice versa; selecting applies immediately.
+ */
+@Composable
+private fun LanguageDialog(
+    selected: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalStrings.current
+    val current = AppLanguage.normalize(selected)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .widthIn(max = 440.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MuifyColors.Surface,
+            contentColor = MuifyColors.TextPrimary,
+            tonalElevation = 0.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 20.dp),
+            ) {
+                Text(
+                    text = s["settings.language_title"],
+                    style = MuifyType.SheetTitle,
+                    color = MuifyColors.TextPrimary,
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp)
+                        .semantics { heading() },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = s["settings.language_subtitle"],
+                    style = MuifyType.BodySmall,
+                    color = MuifyColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .selectableGroup(),
+                ) {
+                    AppLanguage.supported.forEach { code ->
+                        val isSelected = code == current
+                        val interactionSource = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .selectable(
+                                    selected = isSelected,
+                                    interactionSource = interactionSource,
+                                    indication = ripple(color = Color.White),
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(code) },
+                                )
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) {
+                                    Icons.Rounded.RadioButtonChecked
+                                } else {
+                                    Icons.Rounded.RadioButtonUnchecked
+                                },
+                                contentDescription = null,
+                                tint = if (isSelected) MuifyColors.Green else MuifyColors.TextSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Text(
+                                text = AppLanguage.displayName(code),
+                                style = MuifyType.RowTitle,
+                                color = MuifyColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    MuifyPillButton(
+                        text = s["common.close"],
                         onClick = onDismiss,
                     )
                 }

@@ -1,5 +1,8 @@
 package com.muify.app.ui.util
 
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,23 +18,22 @@ private const val DAY_MS = 86_400_000L
 private const val WEEK_MS = 7L * DAY_MS
 private const val MONTH_MS = 30L * DAY_MS
 
-/** "2 hr 14 min", "45 min", "1 min" — for total playlist / album length. */
-fun formatLongDuration(ms: Long): String {
-    if (ms <= 0L) return "0 min"
+/** "2 hr 14 min", "45 min", "1 min" — for total playlist / album length, localized. */
+fun formatLongDuration(ms: Long, strings: AppStrings = stringsFor(AppLanguage.DEFAULT)): String {
     val totalMinutes = maxOf(1L, ms / MINUTE_MS)
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
     return when {
-        hours > 0L && minutes > 0L -> "$hours hr $minutes min"
-        hours > 0L -> "$hours hr"
-        else -> "$minutes min"
+        hours > 0L && minutes > 0L -> strings.format("common.duration.hr_min", hours, minutes)
+        hours > 0L -> strings.format("common.duration.hr", hours)
+        else -> strings.format("common.duration.min", totalMinutes)
     }
 }
 
-/** "1 song" / "42 songs". Counts are grouped for readability. */
-fun formatTrackCount(count: Int): String {
+/** "1 song" / "42 songs" (or the Persian equivalent). Counts are grouped for readability. */
+fun formatTrackCount(count: Int, strings: AppStrings = stringsFor(AppLanguage.DEFAULT)): String {
     val safe = count.coerceAtLeast(0)
-    return if (safe == 1) "1 song" else "${formatCount(safe.toLong())} songs"
+    return strings.plural(safe.toLong(), "common.count.song.one", "common.count.song.many", safe)
 }
 
 /** "0 B", "532 KB", "14.2 MB", "1.1 GB". */
@@ -52,27 +54,34 @@ fun formatBytes(bytes: Long): String {
  * "Just now", "5 min ago", "2 hr ago", "3 days ago", "2 weeks ago", and a
  * "d MMM yyyy" date once the timestamp is ~30 days old. 0 / negative -> "".
  */
-fun relativeTime(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+fun relativeTime(
+    epochMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+    strings: AppStrings = stringsFor(AppLanguage.DEFAULT),
+): String {
     if (epochMs <= 0L) return ""
     val diff = nowMs - epochMs
-    if (diff < MINUTE_MS) return "Just now"
+    if (diff < MINUTE_MS) return strings["common.time.just_now"]
     if (diff < HOUR_MS) {
         val minutes = diff / MINUTE_MS
-        return "$minutes min ago"
+        return strings.format("common.time.minutes_ago", minutes)
     }
     if (diff < DAY_MS) {
         val hours = diff / HOUR_MS
-        return "$hours hr ago"
+        return strings.format("common.time.hours_ago", hours)
     }
     if (diff < MONTH_MS) {
         val days = diff / DAY_MS
         if (diff < WEEK_MS) {
-            return if (days == 1L) "1 day ago" else "$days days ago"
+            val key = if (days == 1L) "common.time.day_ago" else "common.time.days_ago"
+            return strings.format(key, days)
         }
         val weeks = diff / WEEK_MS
-        return if (weeks == 1L) "1 week ago" else "$weeks weeks ago"
+        val key = if (weeks == 1L) "common.time.week_ago" else "common.time.weeks_ago"
+        return strings.format(key, weeks)
     }
-    val formatter = SimpleDateFormat("d MMM yyyy", Locale.US)
+    val locale = if (strings.language == AppLanguage.EN) Locale.US else Locale.forLanguageTag("fa")
+    val formatter = SimpleDateFormat("d MMM yyyy", locale)
     return formatter.format(Date(epochMs))
 }
 
@@ -92,12 +101,12 @@ fun initialsOf(text: String): String {
     return out.toString()
 }
 
-/** 5..11 Good morning, 12..17 Good afternoon, everything else Good evening. */
-fun greetingForHour(hour: Int): String {
+/** 5..11 Good morning, 12..17 Good afternoon, everything else Good evening (localized). */
+fun greetingForHour(hour: Int, strings: AppStrings = stringsFor(AppLanguage.DEFAULT)): String {
     val h = ((hour % 24) + 24) % 24
     return when (h) {
-        in 5..11 -> "Good morning"
-        in 12..17 -> "Good afternoon"
-        else -> "Good evening"
+        in 5..11 -> strings["common.greeting.morning"]
+        in 12..17 -> strings["common.greeting.afternoon"]
+        else -> strings["common.greeting.evening"]
     }
 }

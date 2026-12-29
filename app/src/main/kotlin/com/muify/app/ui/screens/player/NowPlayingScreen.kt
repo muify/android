@@ -33,10 +33,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -65,15 +66,18 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.RepeatMode
 import com.muify.app.ui.LocalOpenSearch
 import com.muify.app.ui.LocalOverlays
@@ -108,6 +112,8 @@ fun NowPlayingScreen(
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val context = LocalContext.current
+    val strings = LocalStrings.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val track = player.currentTrackId?.let { library.track(it) }
     if (track == null) {
@@ -250,6 +256,7 @@ fun NowPlayingScreen(
             skipThresholdPx,
             collapseThresholdPx,
             flingThresholdPx,
+            rtl,
         ) {
             detectArtworkSwipes(
                 onDragStart = {
@@ -263,11 +270,13 @@ fun NowPlayingScreen(
                     dragOffset = (dragOffset + deltaY).coerceAtLeast(0f)
                 },
                 onHorizontalEnd = { totalDx ->
-                    if (totalDx <= -skipThresholdPx) {
+                    // Swipe direction is measured from the start edge, so RTL mirrors the drag.
+                    val forwardDx = if (rtl) -totalDx else totalDx
+                    if (forwardDx <= -skipThresholdPx) {
                         artSnapJob?.cancel()
                         artDragX = 0f
                         if (latestHasNext) vm.skipNext()
-                    } else if (totalDx >= skipThresholdPx) {
+                    } else if (forwardDx >= skipThresholdPx) {
                         artSnapJob?.cancel()
                         artDragX = 0f
                         vm.skipPrevious()
@@ -322,10 +331,10 @@ fun NowPlayingScreen(
             ) {
                 IconButton48(
                     icon = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Collapse now playing",
+                    contentDescription = strings["player.collapse_now_playing"],
                     onClick = onCollapse,
                 )
-                val contextName = player.contextName.ifBlank { "Your Library" }
+                val contextName = player.contextName.ifBlank { strings["nav.library"] }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -333,16 +342,16 @@ fun NowPlayingScreen(
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
                             role = Role.Button,
-                            onClickLabel = "Go to source",
+                            onClickLabel = strings["player.go_to_source"],
                             onClick = { latestOnOpenSource(player.contextId) },
                         )
-                        .semantics { contentDescription = "Go to source" }
+                        .semantics { contentDescription = strings["player.go_to_source"] }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = "PLAYING FROM",
+                        text = strings["player.playing_from"],
                         style = MuifyType.Overline.copy(
                             fontSize = 10.sp,
                             lineHeight = 12.sp,
@@ -370,14 +379,14 @@ fun NowPlayingScreen(
                 LocalOpenSearch.current?.let { openSearch ->
                     IconButton48(
                         icon = Icons.Rounded.Search,
-                        contentDescription = "Search",
+                        contentDescription = strings["common.search"],
                         onClick = { openSearch(null) },
                         iconSize = 22.dp,
                     )
                 }
                 IconButton48(
                     icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "More options",
+                    contentDescription = strings["common.more_options"],
                     onClick = { overlays.openTrackMenu(track) },
                 )
             }
@@ -457,17 +466,23 @@ fun NowPlayingScreen(
                                     targetIndex = targetState.queueIndex,
                                     targetQueueSize = targetState.queueSize,
                                 ) > 0
+                                // RTL mirrors the physical slide: forward enters from the left.
+                                val slideSign = if (rtl) -1 else 1
                                 val enter = fadeIn(
                                     animationSpec = tween(durationMillis = ARTWORK_ENTER_MS),
                                 ) + slideInHorizontally(
                                     animationSpec = tween(durationMillis = ARTWORK_ENTER_MS),
-                                    initialOffsetX = { if (forward) artSlidePx else -artSlidePx },
+                                    initialOffsetX = {
+                                        (if (forward) artSlidePx else -artSlidePx) * slideSign
+                                    },
                                 )
                                 val exit = fadeOut(
                                     animationSpec = tween(durationMillis = ARTWORK_EXIT_MS),
                                 ) + slideOutHorizontally(
                                     animationSpec = tween(durationMillis = ARTWORK_EXIT_MS),
-                                    targetOffsetX = { if (forward) -artSlidePx else artSlidePx },
+                                    targetOffsetX = {
+                                        (if (forward) -artSlidePx else artSlidePx) * slideSign
+                                    },
                                 )
                                 (enter togetherWith exit).using(SizeTransform(clip = false))
                             },
@@ -480,7 +495,10 @@ fun NowPlayingScreen(
                             CoverArt(
                                 coverUrl = artTrack.coverUrl,
                                 localPath = artTrack.localCoverPath,
-                                contentDescription = "Album art for ${artTrack.title}",
+                                contentDescription = strings.format(
+                                    "player.album_art_desc",
+                                    artTrack.title,
+                                ),
                                 modifier = Modifier
                                     .size(specArtSize)
                                     .shadow(
@@ -525,11 +543,14 @@ fun NowPlayingScreen(
                                     interactionSource = infoInteraction,
                                     indication = ripple(color = Color.White),
                                     role = Role.Button,
-                                    onClickLabel = "Album and artist options",
+                                    onClickLabel = strings["player.album_artist_options"],
                                     onClick = { showLinks = true },
                                 )
                                 .semantics {
-                                    contentDescription = "Album and artist options for ${track.title}"
+                                    contentDescription = strings.format(
+                                        "player.album_artist_options_for",
+                                        track.title,
+                                    )
                                 },
                         ) {
                             AnimatedContent(
@@ -615,7 +636,9 @@ fun NowPlayingScreen(
                             .padding(start = 16.dp, end = 16.dp, top = seekTopPadding),
                     )
 
-                    // Transport controls
+                    // Transport controls keep the universal English order and arrow directions
+                    // in Persian too: previous on the left, next on the right.
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -625,7 +648,7 @@ fun NowPlayingScreen(
                     ) {
                         TransportButton(
                             icon = Icons.Rounded.Shuffle,
-                            contentDescription = "Shuffle",
+                            contentDescription = strings["common.shuffle"],
                             onClick = vm::toggleShuffle,
                             enabled = player.queue.isNotEmpty(),
                             active = player.shuffle,
@@ -634,7 +657,7 @@ fun NowPlayingScreen(
                         )
                         TransportButton(
                             icon = Icons.Rounded.SkipPrevious,
-                            contentDescription = "Previous track",
+                            contentDescription = strings["player.prev_track"],
                             onClick = vm::skipPrevious,
                             enabled = player.hasPrevious,
                             iconSize = 34.dp,
@@ -643,11 +666,13 @@ fun NowPlayingScreen(
                             size = 64.dp,
                             isPlaying = player.isPlaying,
                             onClick = vm::togglePlayPause,
-                            contentDescription = if (player.isPlaying) "Pause" else "Play",
+                            contentDescription = strings[
+                                if (player.isPlaying) "common.pause" else "common.play"
+                            ],
                         )
                         TransportButton(
                             icon = Icons.Rounded.SkipNext,
-                            contentDescription = "Next track",
+                            contentDescription = strings["player.next_track"],
                             onClick = vm::skipNext,
                             enabled = player.hasNext,
                             iconSize = 34.dp,
@@ -655,12 +680,15 @@ fun NowPlayingScreen(
                         val repeatOne = player.repeatMode == RepeatMode.ONE
                         TransportButton(
                             icon = if (repeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                            contentDescription = if (repeatOne) "Repeat one" else "Repeat",
+                            contentDescription = strings[
+                                if (repeatOne) "player.repeat_one" else "player.repeat"
+                            ],
                             onClick = vm::cycleRepeat,
                             active = player.repeatMode != RepeatMode.OFF,
                             showActiveDot = true,
                             iconSize = 24.dp,
                         )
+                    }
                     }
 
                     // Absorbs whatever slack the estimated reserve didn't spend
@@ -679,17 +707,17 @@ fun NowPlayingScreen(
                     ) {
                         IconButton48(
                             icon = Icons.Rounded.Share,
-                            contentDescription = "Share track",
+                            contentDescription = strings["player.share_track"],
                             onClick = {
-                                if (!shareTrack(context, track)) {
-                                    vm.showMessage("Couldn't open the share sheet.")
+                                if (!shareTrack(context, track, strings)) {
+                                    vm.showMessage(strings["player.share_failed"])
                                 }
                             },
                         )
                         LyricsPill(onClick = vm::openLyrics)
                         IconButton48(
-                            icon = Icons.Rounded.QueueMusic,
-                            contentDescription = "Open queue",
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = strings["player.open_queue"],
                             onClick = vm::openQueue,
                         )
                     }
@@ -715,6 +743,7 @@ fun NowPlayingScreen(
 
 @Composable
 private fun NothingPlaying(onCollapse: () -> Unit) {
+    val strings = LocalStrings.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -724,14 +753,14 @@ private fun NothingPlaying(onCollapse: () -> Unit) {
     ) {
         IconButton48(
             icon = Icons.Rounded.KeyboardArrowDown,
-            contentDescription = "Close now playing",
+            contentDescription = strings["player.close_now_playing"],
             onClick = onCollapse,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 4.dp, top = 4.dp),
         )
         Text(
-            text = "Nothing playing",
+            text = strings["player.nothing_playing"],
             style = MuifyType.BodyMedium,
             color = MuifyColors.TextSecondary,
             modifier = Modifier.align(Alignment.Center),

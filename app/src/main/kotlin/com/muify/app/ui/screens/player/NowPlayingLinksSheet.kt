@@ -39,18 +39,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Album
 import com.muify.app.model.AppData
 import com.muify.app.model.ArtistRef
 import com.muify.app.model.Track
-import com.muify.app.model.UNKNOWN_ALBUM
-import com.muify.app.model.UNKNOWN_ARTIST
 import com.muify.app.ui.components.CoverArt
 import com.muify.app.ui.components.ExplicitBadge
 import com.muify.app.ui.components.MuifyDivider
 import com.muify.app.ui.components.MuifySheet
 import com.muify.app.ui.components.SheetHeader
 import com.muify.app.ui.components.rememberSeedGradient
+import com.muify.app.ui.components.rtlMirror
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.initialsOf
@@ -83,6 +83,7 @@ internal fun NowPlayingLinksSheet(
             .distinctBy { it.id.ifBlank { it.name } }
     }
     val knownArtistIds = remember(library.artists) { library.artists.map { it.id }.toHashSet() }
+    val strings = LocalStrings.current
 
     MuifySheet(onDismissRequest = onDismiss) {
         Column(
@@ -90,7 +91,7 @@ internal fun NowPlayingLinksSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SheetHeader(title = "Go to", onClose = onDismiss)
+            SheetHeader(title = strings["player.go_to"], onClose = onDismiss)
             TrackLinksHeader(track = track)
             MuifyDivider(modifier = Modifier.padding(vertical = 4.dp))
 
@@ -107,7 +108,7 @@ internal fun NowPlayingLinksSheet(
             artists.forEachIndexed { index, ref ->
                 key(ref.id, index) {
                     ArtistLinkRow(
-                        name = ref.name.ifBlank { UNKNOWN_ARTIST },
+                        name = ref.name.ifBlank { strings["common.unknown_artist"] },
                         enabled = ref.id.isNotBlank() && ref.id in knownArtistIds,
                         onClick = {
                             onDismiss()
@@ -178,7 +179,10 @@ private fun AlbumLinkRow(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val title = album.title.ifBlank { track.albumTitle }.ifBlank { UNKNOWN_ALBUM }
+    val strings = LocalStrings.current
+    val title = album.title.ifBlank { track.albumTitle }.ifBlank {
+        strings["common.unknown_album"]
+    }
     val year = album.year
         ?: track.year
         ?: album.releaseDate?.take(4)?.toIntOrNull()
@@ -199,10 +203,12 @@ private fun AlbumLinkRow(
                 interactionSource = interactionSource,
                 indication = ripple(color = Color.White),
                 role = Role.Button,
-                onClickLabel = "Go to album",
+                onClickLabel = strings["player.go_to_album"],
                 onClick = onClick,
             )
-            .semantics { contentDescription = "Go to album $title" }
+            .semantics {
+                contentDescription = strings.format("player.go_to_album_named", title)
+            }
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -219,7 +225,7 @@ private fun AlbumLinkRow(
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Album",
+                text = strings["common.album"],
                 style = MuifyType.Overline,
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -247,7 +253,9 @@ private fun AlbumLinkRow(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
             tint = MuifyColors.TextSecondary,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier
+                .size(20.dp)
+                .rtlMirror(),
         )
     }
 }
@@ -261,16 +269,19 @@ private fun ArtistLinkRow(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     val clickModifier = if (enabled) {
         Modifier
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = Color.White),
                 role = Role.Button,
-                onClickLabel = "Go to artist",
+                onClickLabel = strings["player.go_to_artist"],
                 onClick = onClick,
             )
-            .semantics { contentDescription = "Go to artist $name" }
+            .semantics {
+                contentDescription = strings.format("player.go_to_artist_named", name)
+            }
     } else {
         Modifier.semantics { contentDescription = name }
     }
@@ -288,7 +299,7 @@ private fun ArtistLinkRow(
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Artist",
+                text = strings["common.artist"],
                 style = MuifyType.Overline,
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -308,7 +319,9 @@ private fun ArtistLinkRow(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = MuifyColors.TextSecondary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier
+                    .size(20.dp)
+                    .rtlMirror(),
             )
         }
     }

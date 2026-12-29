@@ -25,6 +25,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Album
@@ -41,12 +44,9 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -87,6 +87,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muify.app.BuildConfig
+import com.muify.app.cloud.AccountState
+import com.muify.app.cloud.displayLabel
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.MuifyIds
 import com.muify.app.model.Playlist
 import com.muify.app.model.SourceKind
@@ -98,6 +102,7 @@ import com.muify.app.ui.StorageSummary
 import com.muify.app.ui.TrackMenuTarget
 import com.muify.app.ui.components.CoverArt
 import com.muify.app.ui.components.ExplicitBadge
+import com.muify.app.ui.components.MuifyBrandMark
 import com.muify.app.ui.components.MuifyDivider
 import com.muify.app.ui.components.MuifyPillButton
 import com.muify.app.ui.components.MuifySheet
@@ -110,12 +115,13 @@ import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.formatBytes
 import com.muify.app.ui.util.formatCount
 import com.muify.app.ui.util.formatTrackCount
+import com.muify.app.ui.util.playlistDisplayName
 import com.muify.app.ui.util.relativeTime
 
 /** Fallback used if a library somehow has no Liked Songs playlist row yet. */
-private val FallbackLikedPlaylist = Playlist(
+private fun fallbackLikedPlaylist(strings: AppStrings): Playlist = Playlist(
     id = MuifyIds.LIKED_PLAYLIST,
-    name = "Liked Songs",
+    name = strings["sheet.liked_songs"],
     isLiked = true,
     isEditable = false,
     pinned = true,
@@ -138,6 +144,7 @@ fun TrackMenuSheet(
     onImportFiles: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
     val overlays = LocalOverlays.current
     val library by vm.library.collectAsStateWithLifecycle()
     val track = library.track(target.track.id) ?: target.track
@@ -215,7 +222,7 @@ fun TrackMenuSheet(
                     if (!localAudio) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Not on this device",
+                            text = strings["sheet.track.not_on_device"],
                             style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 15.sp),
                             color = MuifyColors.TextSecondary,
                             maxLines = 1,
@@ -228,15 +235,15 @@ fun TrackMenuSheet(
             if (playable) {
                 SheetRow(
                     icon = Icons.Rounded.PlayArrow,
-                    label = "Play next",
+                    label = strings["sheet.track.play_next"],
                     onClick = {
                         vm.playNext(track)
                         onDismiss()
                     },
                 )
                 SheetRow(
-                    icon = Icons.Rounded.QueueMusic,
-                    label = "Add to queue",
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    label = strings["sheet.track.add_to_queue"],
                     onClick = {
                         vm.addToQueue(track)
                         onDismiss()
@@ -246,11 +253,11 @@ fun TrackMenuSheet(
             if (!localAudio) {
                 SheetRow(
                     icon = Icons.Rounded.Download,
-                    label = "Download",
+                    label = strings["common.download"],
                     subtitle = if (!track.cloudTrackId.isNullOrBlank()) {
-                        "Save an offline copy — queues it in the cloud first if needed"
+                        strings["sheet.track.download_cloud_hint"]
                     } else {
-                        "Save an offline copy to this device"
+                        strings["sheet.track.download_device_hint"]
                     },
                     onClick = {
                         vm.downloadTrackForOffline(track)
@@ -259,8 +266,8 @@ fun TrackMenuSheet(
                 )
             }
             SheetRow(
-                icon = Icons.Rounded.PlaylistAdd,
-                label = "Add to playlist",
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                label = strings["sheet.action.add_to_playlist"],
                 onClick = {
                     onDismiss()
                     overlays.addToPlaylistTrackId = track.id
@@ -269,7 +276,7 @@ fun TrackMenuSheet(
             if (isLiked) {
                 SheetRow(
                     icon = Icons.Rounded.FavoriteBorder,
-                    label = "Remove from Liked Songs",
+                    label = strings["sheet.track.remove_from_liked"],
                     onClick = {
                         vm.toggleLike(track.id)
                         onDismiss()
@@ -278,7 +285,7 @@ fun TrackMenuSheet(
             } else {
                 SheetRow(
                     icon = Icons.Rounded.Favorite,
-                    label = "Add to Liked Songs",
+                    label = strings["sheet.track.add_to_liked"],
                     onClick = {
                         vm.toggleLike(track.id)
                         onDismiss()
@@ -290,7 +297,7 @@ fun TrackMenuSheet(
             if (canGoPlaylist && contextPlaylistId != null) {
                 SheetRow(
                     icon = Icons.Rounded.LibraryMusic,
-                    label = "Go to playlist",
+                    label = strings["sheet.track.go_to_playlist"],
                     onClick = {
                         onDismiss()
                         onOpenInPlaylist(contextPlaylistId)
@@ -300,7 +307,7 @@ fun TrackMenuSheet(
             if (albumExists && albumId != null) {
                 SheetRow(
                     icon = Icons.Rounded.Album,
-                    label = "Go to album",
+                    label = strings["sheet.track.go_to_album"],
                     onClick = {
                         onDismiss()
                         onOpenAlbum(albumId)
@@ -310,7 +317,7 @@ fun TrackMenuSheet(
             if (artistExists && artistId != null) {
                 SheetRow(
                     icon = Icons.Rounded.Person,
-                    label = "Go to artist",
+                    label = strings["sheet.track.go_to_artist"],
                     onClick = {
                         onDismiss()
                         onOpenArtist(artistId)
@@ -326,7 +333,7 @@ fun TrackMenuSheet(
                 if (canRemoveFromPlaylist && playlistId != null && playlistIndex != null) {
                     SheetRow(
                         icon = Icons.Rounded.Delete,
-                        label = "Remove from this playlist",
+                        label = strings["sheet.track.remove_from_playlist"],
                         onClick = {
                             vm.removeFromPlaylist(playlistId, playlistIndex)
                             onDismiss()
@@ -336,7 +343,7 @@ fun TrackMenuSheet(
                 if (canRemoveDownload) {
                     SheetRow(
                         icon = Icons.Rounded.DownloadDone,
-                        label = "Remove download",
+                        label = strings["sheet.track.remove_download"],
                         onClick = {
                             vm.removeDownload(track.id)
                             onDismiss()
@@ -346,14 +353,14 @@ fun TrackMenuSheet(
                 if (canDeleteLocal) {
                     SheetRow(
                         icon = Icons.Rounded.Delete,
-                        label = "Delete from device",
+                        label = strings["sheet.track.delete_from_device"],
                         destructive = true,
                         onClick = {
                             overlays.confirm(
                                 ConfirmDialogState(
-                                    title = "Delete from device?",
-                                    message = "“${track.title}” will be removed from Muify and its audio file will be deleted.",
-                                    confirmLabel = "Delete",
+                                    title = strings["sheet.track.delete_title"],
+                                    message = strings.format("sheet.track.delete_message", track.title),
+                                    confirmLabel = strings["common.delete"],
                                     destructive = true,
                                 ) { vm.deleteTrack(track.id) },
                             )
@@ -368,15 +375,15 @@ fun TrackMenuSheet(
             // Manual sourcing options: the download button itself runs the one-tap smart resolver.
             if (!playable) {
                 Text(
-                    text = "SOURCE MANUALLY",
+                    text = strings["sheet.track.source_manually"],
                     style = MuifyType.Overline,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                 )
                 SheetRow(
                     icon = Icons.Rounded.Search,
-                    label = "Find exact licensed source",
-                    subtitle = "Pin a downloadable version by title, artist, duration and version",
+                    label = strings["sheet.track.find_source"],
+                    subtitle = strings["sheet.track.find_source_subtitle"],
                     onClick = {
                         onDismiss()
                         overlays.openFindSource(track.id)
@@ -385,8 +392,8 @@ fun TrackMenuSheet(
                 if (library.settings.torrentsEnabled) {
                     SheetRow(
                         icon = Icons.Rounded.TravelExplore,
-                        label = "Search torrents",
-                        subtitle = "Quality-ranked search with “${track.title}” pre-filled",
+                        label = strings["sheet.track.search_torrents"],
+                        subtitle = strings.format("sheet.track.search_torrents_subtitle", track.title),
                         onClick = {
                             onDismiss()
                             overlays.openTorrents(prefillQuery = torrentPrefill)
@@ -395,8 +402,12 @@ fun TrackMenuSheet(
                 }
                 SheetRow(
                     icon = Icons.Rounded.Search,
-                    label = "Search Internet Archive",
-                    subtitle = "Look for “${track.title}” by ${track.artistLine}",
+                    label = strings["sheet.action.search_archive"],
+                    subtitle = strings.format(
+                        "sheet.track.search_archive_subtitle",
+                        track.title,
+                        track.artistLine,
+                    ),
                     onClick = {
                         onDismiss()
                         onSearchArchive("${track.title} ${track.artistLine}".trim())
@@ -404,8 +415,8 @@ fun TrackMenuSheet(
                 )
                 SheetRow(
                     icon = Icons.Rounded.Link,
-                    label = "Attach audio from a link",
-                    subtitle = "Direct https URL for this track",
+                    label = strings["sheet.track.attach_from_link"],
+                    subtitle = strings["sheet.track.attach_from_link_subtitle"],
                     onClick = {
                         onDismiss()
                         overlays.openDirectUrl(track.id)
@@ -413,8 +424,8 @@ fun TrackMenuSheet(
                 )
                 SheetRow(
                     icon = Icons.Rounded.FolderOpen,
-                    label = "Import audio files",
-                    subtitle = "Adds files to Local Files on this device",
+                    label = strings["sheet.action.import_files"],
+                    subtitle = strings["sheet.track.import_files_subtitle"],
                     onClick = {
                         onDismiss()
                         onImportFiles()
@@ -424,8 +435,8 @@ fun TrackMenuSheet(
             } else {
                 SheetRow(
                     icon = Icons.Rounded.Search,
-                    label = "Find exact licensed source",
-                    subtitle = "Pin a downloadable version by title, artist, duration and version",
+                    label = strings["sheet.track.find_source"],
+                    subtitle = strings["sheet.track.find_source_subtitle"],
                     onClick = {
                         onDismiss()
                         overlays.openFindSource(track.id)
@@ -434,8 +445,8 @@ fun TrackMenuSheet(
             }
             SheetRow(
                 icon = Icons.Rounded.Refresh,
-                label = "Refresh metadata",
-                subtitle = "Look up artwork, genres and details for this track",
+                label = strings["sheet.track.refresh_metadata"],
+                subtitle = strings["sheet.track.refresh_metadata_subtitle"],
                 onClick = {
                     vm.enrichTrack(track.id, force = true)
                     onDismiss()
@@ -443,15 +454,18 @@ fun TrackMenuSheet(
             )
             SheetRow(
                 icon = Icons.Rounded.Share,
-                label = "Share",
+                label = strings["common.share"],
                 onClick = {
-                    shareText(context, "Listening to ${track.title} by ${track.artistLine} on Muify")
+                    shareText(
+                        context,
+                        strings.format("sheet.track.share_text", track.title, track.artistLine),
+                    )
                     onDismiss()
                 },
             )
             SheetRow(
                 icon = Icons.Rounded.Info,
-                label = if (showInfo) "Hide track info" else "Track info",
+                label = if (showInfo) strings["sheet.track.hide_info"] else strings["sheet.track.show_info"],
                 onClick = { showInfo = !showInfo },
             )
             if (showInfo) {
@@ -467,39 +481,57 @@ private fun TrackInfoBlock(
     playable: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val uriHandler = LocalUriHandler.current
+    val listSeparator = strings["sheet.info.list_separator"]
     val sourcePage = track.sourceUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
     val enrichedRows = buildList {
-        track.mbid?.takeIf { it.isNotBlank() }?.let { add("MusicBrainz ID" to it.trim()) }
-        track.isrc?.takeIf { it.isNotBlank() }?.let { add("ISRC" to it.trim()) }
-        val genreText = track.genres.filter { it.isNotBlank() }.joinToString(", ")
-        if (genreText.isNotBlank()) add("Genres" to genreText)
-        val tagText = track.tags.filter { it.isNotBlank() }.joinToString(", ")
-        if (tagText.isNotBlank()) add("Tags" to tagText)
-        track.label?.takeIf { it.isNotBlank() }?.let { add("Label" to it.trim()) }
-        track.releaseDate?.takeIf { it.isNotBlank() }?.let { add("Release date" to it.trim()) }
-        track.albumType?.takeIf { it.isNotBlank() }?.let { add("Album type" to it.trim()) }
+        track.mbid?.takeIf { it.isNotBlank() }?.let { add(strings["sheet.info.musicbrainz_id"] to it.trim()) }
+        track.isrc?.takeIf { it.isNotBlank() }?.let { add(strings["sheet.info.isrc"] to it.trim()) }
+        val genreText = track.genres.filter { it.isNotBlank() }.joinToString(listSeparator)
+        if (genreText.isNotBlank()) add(strings["sheet.info.genres"] to genreText)
+        val tagText = track.tags.filter { it.isNotBlank() }.joinToString(listSeparator)
+        if (tagText.isNotBlank()) add(strings["sheet.info.tags"] to tagText)
+        track.label?.takeIf { it.isNotBlank() }?.let { add(strings["sheet.info.label"] to it.trim()) }
+        track.releaseDate?.takeIf { it.isNotBlank() }?.let { add(strings["sheet.info.release_date"] to it.trim()) }
+        track.albumType?.takeIf { it.isNotBlank() }?.let { add(strings["sheet.info.album_type"] to it.trim()) }
         if (track.enrichmentSources.isNotEmpty()) {
             val sources = track.enrichmentSources
-                .mapNotNull { raw -> raw.trim().takeIf { it.isNotEmpty() }?.let(::metadataSourceName) }
+                .mapNotNull { raw ->
+                    raw.trim().takeIf { it.isNotEmpty() }?.let { metadataSourceName(it, strings) }
+                }
                 .filter { it.isNotBlank() }
                 .distinct()
-            if (sources.isNotEmpty()) add("Metadata sources" to sources.joinToString(", "))
+            if (sources.isNotEmpty()) add(strings["sheet.info.metadata_sources"] to sources.joinToString(listSeparator))
         }
-        if (track.enrichedAt > 0L) add("Last enriched" to relativeTime(track.enrichedAt))
+        if (track.enrichedAt > 0L) {
+            add(strings["sheet.info.last_enriched"] to relativeTime(track.enrichedAt, strings = strings))
+        }
     }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        TrackInfoLine(label = "On this device", value = if (playable) "Yes" else "No")
-        TrackInfoLine(label = "Duration", value = if (track.durationMs > 0L) track.durationLabel else "—")
-        TrackInfoLine(label = "Source", value = sourceLabel(track))
-        TrackInfoLine(label = "Licence", value = track.license?.takeIf { it.isNotBlank() } ?: "Not specified")
-        TrackInfoLine(label = "Attribution", value = track.attribution?.takeIf { it.isNotBlank() } ?: "—")
         TrackInfoLine(
-            label = "Source page",
+            label = strings["sheet.info.on_device"],
+            value = if (playable) strings["sheet.info.yes"] else strings["sheet.info.no"],
+        )
+        TrackInfoLine(
+            label = strings["sheet.info.duration"],
+            value = if (track.durationMs > 0L) track.durationLabel else "—",
+        )
+        TrackInfoLine(label = strings["sheet.info.source"], value = sourceLabel(track, strings))
+        TrackInfoLine(
+            label = strings["sheet.info.licence"],
+            value = track.license?.takeIf { it.isNotBlank() } ?: strings["sheet.info.not_specified"],
+        )
+        TrackInfoLine(
+            label = strings["sheet.info.attribution"],
+            value = track.attribution?.takeIf { it.isNotBlank() } ?: "—",
+        )
+        TrackInfoLine(
+            label = strings["sheet.info.source_page"],
             value = sourcePage ?: "—",
             onClick = sourcePage?.let { url ->
                 {
@@ -507,7 +539,8 @@ private fun TrackInfoBlock(
                     Unit
                 }
             },
-            trailingIcon = if (sourcePage != null) Icons.Rounded.OpenInNew else null,
+            trailingIcon = if (sourcePage != null) Icons.AutoMirrored.Rounded.OpenInNew else null,
+            trailingIconContentDescription = strings["sheet.info.open_source_page"],
         )
         if (enrichedRows.isNotEmpty()) {
             MuifyDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -525,6 +558,7 @@ private fun TrackInfoLine(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     trailingIcon: ImageVector? = null,
+    trailingIconContentDescription: String? = null,
 ) {
     val interactive = onClick != null
     val rowModifier = modifier
@@ -563,7 +597,7 @@ private fun TrackInfoLine(
             Spacer(Modifier.width(6.dp))
             Icon(
                 imageVector = trailingIcon,
-                contentDescription = "Open source page",
+                contentDescription = trailingIconContentDescription,
                 tint = MuifyColors.TextSecondary,
                 modifier = Modifier.size(16.dp),
             )
@@ -571,20 +605,20 @@ private fun TrackInfoLine(
     }
 }
 
-private fun sourceLabel(track: Track): String = when (track.source) {
-    SourceKind.ARCHIVE -> "Internet Archive"
-    SourceKind.DIRECT -> "Direct link"
-    SourceKind.IMPORT -> "Imported from this device"
-    SourceKind.SAMPLE -> "Muify sample library"
-    SourceKind.SPOTIFY -> "Spotify export (metadata only)"
-    SourceKind.CATALOG -> "Open catalog (metadata only)"
-    SourceKind.CLOUD -> "Muify Cloud archive"
-    SourceKind.PREVIEW -> "Preview"
-    else -> track.source.ifBlank { "Unknown" }
+private fun sourceLabel(track: Track, strings: AppStrings): String = when (track.source) {
+    SourceKind.ARCHIVE -> strings["sheet.info.source_archive"]
+    SourceKind.DIRECT -> strings["sheet.info.source_direct"]
+    SourceKind.IMPORT -> strings["sheet.info.source_import"]
+    SourceKind.SAMPLE -> strings["sheet.info.source_sample"]
+    SourceKind.SPOTIFY -> strings["sheet.info.source_spotify"]
+    SourceKind.CATALOG -> strings["sheet.info.source_catalog"]
+    SourceKind.CLOUD -> strings["sheet.info.source_cloud"]
+    SourceKind.PREVIEW -> strings["sheet.info.source_preview"]
+    else -> track.source.ifBlank { strings["sheet.info.unknown_source"] }
 }
 
 /** Maps stored enrichment source ids (provider ids or short bundle names) to readable names. */
-private fun metadataSourceName(source: String): String {
+private fun metadataSourceName(source: String, strings: AppStrings): String {
     val key = source.trim().lowercase()
     return when (key) {
         "musicbrainz" -> "MusicBrainz"
@@ -595,11 +629,11 @@ private fun metadataSourceName(source: String): String {
         "wikidata" -> "Wikidata"
         "wikimedia_commons", "wikimedia" -> "Wikimedia Commons"
         "lrclib" -> "LRCLIB"
-        "bundled" -> "Muify bundled data"
-        "spotify_export", "spotify" -> "Spotify export"
-        "internet_archive" -> "Internet Archive"
+        "bundled" -> strings["sheet.info.meta_bundled"]
+        "spotify_export", "spotify" -> strings["sheet.info.meta_spotify_export"]
+        "internet_archive" -> strings["sheet.info.source_archive"]
         "acousticbrainz" -> "AcousticBrainz"
-        "local", "file_tags", "tags" -> "File tags"
+        "local", "file_tags", "tags" -> strings["sheet.info.meta_file_tags"]
         "theaudiodb" -> "TheAudioDB"
         "discogs" -> "Discogs"
         "last_fm", "lastfm" -> "Last.fm"
@@ -629,19 +663,23 @@ fun AddToPlaylistSheet(
     onDismiss: () -> Unit,
     onCreateNew: (String) -> Unit,
 ) {
+    val strings = LocalStrings.current
     val library by vm.library.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     var query by remember(trackId) { mutableStateOf("") }
     val justAdded = remember(trackId) { mutableStateListOf<String>() }
 
-    val likedPlaylist = library.likedPlaylist ?: FallbackLikedPlaylist
+    val likedTitle = strings["sheet.liked_songs"]
+    val likedPlaylist = library.likedPlaylist ?: fallbackLikedPlaylist(strings)
     val isLikedNow = library.likedPlaylist?.trackIds?.contains(trackId) == true
     val regularPlaylists = remember(library.playlists) {
         library.playlistsSorted.filterNot { it.isLiked || it.id == MuifyIds.LIKED_PLAYLIST }
     }
     val tracksById = remember(library.tracks) { library.tracks.associateBy { it.id } }
     val trimmedQuery = query.trim()
-    val showLiked = trimmedQuery.isEmpty() || likedPlaylist.name.contains(trimmedQuery, ignoreCase = true)
+    val showLiked = trimmedQuery.isEmpty() ||
+        likedPlaylist.name.contains(trimmedQuery, ignoreCase = true) ||
+        likedTitle.contains(trimmedQuery, ignoreCase = true)
     val visiblePlaylists = if (trimmedQuery.isEmpty()) {
         regularPlaylists
     } else {
@@ -654,12 +692,12 @@ fun AddToPlaylistSheet(
                 .fillMaxWidth()
                 .imePadding(),
         ) {
-            SheetHeader(title = "Add to playlist", onClose = onDismiss)
+            SheetHeader(title = strings["sheet.action.add_to_playlist"], onClose = onDismiss)
             if (regularPlaylists.isNotEmpty()) {
                 MuifyTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "Search playlists",
+                    placeholder = strings["sheet.add_to_playlist.search_placeholder"],
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
@@ -676,14 +714,18 @@ fun AddToPlaylistSheet(
                 if (showLiked) {
                     PlaylistPickerRow(
                         playlist = likedPlaylist,
+                        title = likedTitle,
                         coverTracks = likedPlaylist.trackIds.mapNotNull { tracksById[it] },
-                        subtitle = "Playlist • ${formatTrackCount(likedPlaylist.trackIds.size)}",
+                        subtitle = strings.format(
+                            "sheet.add_to_playlist.playlist_subtitle",
+                            formatTrackCount(likedPlaylist.trackIds.size, strings),
+                        ),
                         onClick = { if (!isLikedNow) vm.toggleLike(trackId) },
                         trailing = {
                             if (isLikedNow) {
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Added to Liked Songs",
+                                    contentDescription = strings["sheet.add_to_playlist.added_liked"],
                                     tint = MuifyColors.Green,
                                     modifier = Modifier.size(22.dp),
                                 )
@@ -703,7 +745,10 @@ fun AddToPlaylistSheet(
                     PlaylistPickerRow(
                         playlist = playlist,
                         coverTracks = playlist.trackIds.mapNotNull { tracksById[it] },
-                        subtitle = "Playlist • ${formatTrackCount(playlist.trackIds.size)}",
+                        subtitle = strings.format(
+                            "sheet.add_to_playlist.playlist_subtitle",
+                            formatTrackCount(playlist.trackIds.size, strings),
+                        ),
                         onClick = {
                             if (!added) {
                                 vm.addToPlaylist(playlist.id, trackId)
@@ -714,7 +759,10 @@ fun AddToPlaylistSheet(
                             if (added) {
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Added to ${playlist.name}",
+                                    contentDescription = strings.format(
+                                        "sheet.add_to_playlist.added_to",
+                                        playlistDisplayName(playlist, strings),
+                                    ),
                                     tint = MuifyColors.Green,
                                     modifier = Modifier.size(22.dp),
                                 )
@@ -731,7 +779,7 @@ fun AddToPlaylistSheet(
                 }
                 if (trimmedQuery.isNotEmpty() && !showLiked && visiblePlaylists.isEmpty()) {
                     Text(
-                        text = "No playlists match “$trimmedQuery”.",
+                        text = strings.format("sheet.add_to_playlist.no_matches", trimmedQuery),
                         style = MuifyType.BodySmall,
                         color = MuifyColors.TextSecondary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
@@ -744,6 +792,7 @@ fun AddToPlaylistSheet(
 
 @Composable
 private fun NewPlaylistRow(onClick: () -> Unit) {
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
@@ -775,7 +824,7 @@ private fun NewPlaylistRow(onClick: () -> Unit) {
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "New playlist",
+            text = strings["sheet.playlist.new"],
             style = MuifyType.RowTitle,
             color = MuifyColors.TextPrimary,
             maxLines = 1,
@@ -792,7 +841,10 @@ private fun PlaylistPickerRow(
     subtitle: String,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit,
+    title: String? = null,
 ) {
+    val strings = LocalStrings.current
+    val resolvedTitle = title ?: playlistDisplayName(playlist, strings)
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
@@ -816,7 +868,7 @@ private fun PlaylistPickerRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = playlist.name,
+                text = resolvedTitle,
                 style = MuifyType.RowTitle,
                 color = MuifyColors.TextPrimary,
                 maxLines = 1,
@@ -847,6 +899,7 @@ fun CreatePlaylistSheet(
     onDismiss: () -> Unit,
     onCreated: (String) -> Unit = {},
 ) {
+    val strings = LocalStrings.current
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var submitting by remember { mutableStateOf(false) }
@@ -872,7 +925,11 @@ fun CreatePlaylistSheet(
                 .verticalScroll(rememberScrollState()),
         ) {
             SheetHeader(
-                title = if (seedTrackId != null) "Add to playlist" else "New playlist",
+                title = if (seedTrackId != null) {
+                    strings["sheet.action.add_to_playlist"]
+                } else {
+                    strings["sheet.playlist.new"]
+                },
                 onClose = onDismiss,
             )
             Column(
@@ -895,7 +952,7 @@ fun CreatePlaylistSheet(
                 MuifyTextField(
                     value = name,
                     onValueChange = { name = it },
-                    placeholder = "Playlist name",
+                    placeholder = strings["sheet.playlist.name_placeholder"],
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Next,
@@ -905,7 +962,7 @@ fun CreatePlaylistSheet(
                 MuifyTextField(
                     value = description,
                     onValueChange = { description = it },
-                    placeholder = "Add an optional description",
+                    placeholder = strings["sheet.playlist.description_placeholder"],
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done,
@@ -918,10 +975,10 @@ fun CreatePlaylistSheet(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MuifyTextButton(text = "Cancel", onClick = onDismiss)
+                    MuifyTextButton(text = strings["common.cancel"], onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
                     MuifyPillButton(
-                        text = "Create",
+                        text = strings["sheet.playlist.create"],
                         onClick = submit,
                         enabled = name.isNotBlank() && !submitting,
                     )
@@ -942,6 +999,7 @@ fun EditPlaylistSheet(
     vm: MuifyViewModel,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val library by vm.library.collectAsStateWithLifecycle()
     val playlist = library.playlists.firstOrNull { it.id == playlistId }
     if (playlist == null) {
@@ -971,7 +1029,7 @@ fun EditPlaylistSheet(
                 .imePadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SheetHeader(title = "Edit details", onClose = onDismiss)
+            SheetHeader(title = strings["sheet.playlist.edit_details"], onClose = onDismiss)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -988,7 +1046,7 @@ fun EditPlaylistSheet(
                 MuifyTextField(
                     value = name,
                     onValueChange = { name = it },
-                    placeholder = "Playlist name",
+                    placeholder = strings["sheet.playlist.name_placeholder"],
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Next,
@@ -998,7 +1056,7 @@ fun EditPlaylistSheet(
                 MuifyTextField(
                     value = description,
                     onValueChange = { description = it },
-                    placeholder = "Add an optional description",
+                    placeholder = strings["sheet.playlist.description_placeholder"],
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done,
@@ -1011,10 +1069,10 @@ fun EditPlaylistSheet(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MuifyTextButton(text = "Cancel", onClick = onDismiss)
+                    MuifyTextButton(text = strings["common.cancel"], onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
                     MuifyPillButton(
-                        text = "Save",
+                        text = strings["common.save"],
                         onClick = save,
                         enabled = name.isNotBlank() && !saving,
                     )
@@ -1037,6 +1095,7 @@ fun EntityMenuSheet(
     onOpenEdit: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
     val overlays = LocalOverlays.current
     val library by vm.library.collectAsStateWithLifecycle()
     val playlist = library.playlists.firstOrNull { it.id == playlistId }
@@ -1072,7 +1131,7 @@ fun EntityMenuSheet(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = playlist.name,
+                        text = playlistDisplayName(playlist, strings),
                         style = MuifyType.RowTitle.copy(fontWeight = FontWeight.SemiBold),
                         color = MuifyColors.TextPrimary,
                         maxLines = 1,
@@ -1080,7 +1139,10 @@ fun EntityMenuSheet(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Playlist • ${formatTrackCount(playlist.trackIds.size)}",
+                        text = strings.format(
+                            "sheet.add_to_playlist.playlist_subtitle",
+                            formatTrackCount(playlist.trackIds.size, strings),
+                        ),
                         style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
                         color = MuifyColors.TextSecondary,
                         maxLines = 1,
@@ -1090,7 +1152,7 @@ fun EntityMenuSheet(
             if (editable) {
                 SheetRow(
                     icon = Icons.Rounded.Edit,
-                    label = "Edit details",
+                    label = strings["sheet.playlist.edit_details"],
                     onClick = {
                         onDismiss()
                         onOpenEdit()
@@ -1098,7 +1160,7 @@ fun EntityMenuSheet(
                 )
                 SheetRow(
                     icon = Icons.Rounded.PushPin,
-                    label = if (isPinned) "Unpin from library" else "Pin to library",
+                    label = if (isPinned) strings["sheet.playlist.unpin"] else strings["sheet.playlist.pin"],
                     onClick = {
                         vm.setPinned(playlist.id, !isPinned)
                         onDismiss()
@@ -1107,8 +1169,12 @@ fun EntityMenuSheet(
                 if (downloadableTracks.isNotEmpty()) {
                     SheetRow(
                         icon = Icons.Rounded.Download,
-                        label = "Download all",
-                        subtitle = "${downloadableTracks.size} ${if (downloadableTracks.size == 1) "track" else "tracks"} not on this device",
+                        label = strings["sheet.playlist.download_all"],
+                        subtitle = strings.plural(
+                            downloadableTracks.size,
+                            "sheet.playlist.not_on_device_one",
+                            "sheet.playlist.not_on_device_many",
+                        ),
                         onClick = {
                             vm.downloadTracksForOffline(downloadableTracks)
                             onDismiss()
@@ -1118,9 +1184,16 @@ fun EntityMenuSheet(
             }
             SheetRow(
                 icon = Icons.Rounded.Share,
-                label = "Share",
+                label = strings["common.share"],
                 onClick = {
-                    shareText(context, "Check out ${playlist.name} (${playlist.trackIds.size} songs) on Muify")
+                    shareText(
+                        context,
+                        strings.format(
+                            "sheet.playlist.share_text",
+                            playlistDisplayName(playlist, strings),
+                            playlist.trackIds.size,
+                        ),
+                    )
                     onDismiss()
                 },
             )
@@ -1128,14 +1201,14 @@ fun EntityMenuSheet(
                 MuifyDivider(modifier = Modifier.padding(vertical = 4.dp))
                 SheetRow(
                     icon = Icons.Rounded.Delete,
-                    label = "Delete playlist",
+                    label = strings["sheet.playlist.delete"],
                     destructive = true,
                     onClick = {
                         overlays.confirm(
                             ConfirmDialogState(
-                                title = "Delete playlist?",
-                                message = "“${playlist.name}” will be deleted. This can't be undone.",
-                                confirmLabel = "Delete",
+                                title = strings["sheet.playlist.delete_title"],
+                                message = strings.format("sheet.playlist.delete_message", playlistDisplayName(playlist, strings)),
+                                confirmLabel = strings["common.delete"],
                                 destructive = true,
                             ) { vm.deletePlaylist(playlist.id) },
                         )
@@ -1158,25 +1231,52 @@ fun ProfileSheet(
     onOpenSettings: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSources: () -> Unit,
+    onOpenAccount: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val overlays = LocalOverlays.current
     val library by vm.library.collectAsStateWithLifecycle()
+    val accountState by vm.accountState.collectAsStateWithLifecycle()
     var summary by remember { mutableStateOf<StorageSummary?>(null) }
     var showAbout by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         summary = runCatching { vm.storageSummary() }.getOrNull()
     }
+    val signedIn = accountState as? AccountState.SignedIn
+    val identityTitle = signedIn?.let { state ->
+        state.user.effectiveDisplayName.ifBlank {
+            state.email.ifBlank { state.user.email }.ifBlank { strings["sheet.profile.cloud_account"] }
+        }
+    } ?: strings["sheet.profile.local_listener"]
+    val identitySubtitle = when {
+        signedIn == null -> strings["sheet.profile.local_subtitle"]
+        else -> buildString {
+            val email = signedIn.email.ifBlank { signedIn.user.email }
+            if (email.isNotBlank() && email != identityTitle) append(email)
+            if (isNotEmpty()) append(" · ")
+            append(
+                strings.format(
+                    "sheet.profile.account_with_plan",
+                    signedIn.plan.displayLabel(strings),
+                ),
+            )
+        }
+    }
 
     val totalTracks = summary?.totalTracks ?: library.tracks.size
     val downloadedTracks = summary?.downloadedTracks ?: library.tracks.count { it.hasAudio }
-    val stats = buildString {
-        append(formatCount(totalTracks.toLong()))
-        append(if (totalTracks == 1) " track" else " tracks")
-        append(" • ")
-        append(formatCount(downloadedTracks.toLong()))
-        append(" downloaded")
-        summary?.takeIf { it.totalBytes > 0L }?.let { append(" • ${formatBytes(it.totalBytes)} on device") }
-    }
+    val stats = buildList {
+        add(
+            strings.format(
+                if (totalTracks == 1) "sheet.profile.stats_tracks_one" else "sheet.profile.stats_tracks_many",
+                formatCount(totalTracks.toLong()),
+            ),
+        )
+        add(strings.format("sheet.profile.stats_downloaded", formatCount(downloadedTracks.toLong())))
+        summary?.takeIf { it.totalBytes > 0L }?.let {
+            add(strings.format("sheet.profile.stats_on_device", formatBytes(it.totalBytes)))
+        }
+    }.joinToString(" • ")
     val avatarBrush = remember {
         Brush.linearGradient(
             colors = listOf(MuifyColors.GreenBright, MuifyColors.GreenPressed),
@@ -1203,22 +1303,19 @@ fun ProfileSheet(
                         .background(avatarBrush),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = MuifyColors.Black,
-                        modifier = Modifier.size(36.dp),
-                    )
+                    MuifyBrandMark(size = 38.dp)
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Local listener",
+                    text = identityTitle,
                     style = MuifyType.SheetTitle,
                     color = MuifyColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Your music lives on this device.",
+                    text = identitySubtitle,
                     style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = MuifyColors.TextSecondary,
                 )
@@ -1231,8 +1328,28 @@ fun ProfileSheet(
             }
             Spacer(Modifier.height(20.dp))
             SheetRow(
+                icon = Icons.Rounded.Person,
+                label = if (signedIn != null) {
+                    strings["sheet.profile.cloud_account"]
+                } else {
+                    strings["sheet.profile.sign_in"]
+                },
+                subtitle = if (signedIn != null) {
+                    strings.format(
+                        "sheet.profile.account_subtitle",
+                        signedIn.plan.displayLabel(strings),
+                    )
+                } else {
+                    strings["sheet.profile.sign_in_subtitle"]
+                },
+                onClick = {
+                    onDismiss()
+                    onOpenAccount()
+                },
+            )
+            SheetRow(
                 icon = Icons.Rounded.Settings,
-                label = "Settings and privacy",
+                label = strings["sheet.profile.settings_privacy"],
                 onClick = {
                     onDismiss()
                     onOpenSettings()
@@ -1240,7 +1357,7 @@ fun ProfileSheet(
             )
             SheetRow(
                 icon = Icons.Rounded.DownloadDone,
-                label = "Downloads",
+                label = strings["sheet.profile.downloads"],
                 onClick = {
                     onDismiss()
                     onOpenDownloads()
@@ -1248,7 +1365,7 @@ fun ProfileSheet(
             )
             SheetRow(
                 icon = Icons.Rounded.TravelExplore,
-                label = "Music sources",
+                label = strings["sheet.profile.sources"],
                 onClick = {
                     onDismiss()
                     onOpenSources()
@@ -1256,7 +1373,7 @@ fun ProfileSheet(
             )
             SheetRow(
                 icon = Icons.Rounded.AddCircle,
-                label = "Add music",
+                label = strings["sheet.add_music.title"],
                 onClick = {
                     onDismiss()
                     overlays.addMusicOpen = true
@@ -1265,13 +1382,13 @@ fun ProfileSheet(
             MuifyDivider(modifier = Modifier.padding(vertical = 4.dp))
             SheetRow(
                 icon = Icons.Rounded.Info,
-                label = "About Muify",
-                subtitle = "Version ${BuildConfig.VERSION_NAME} • Local-first offline player",
+                label = strings["sheet.profile.about"],
+                subtitle = strings.format("sheet.profile.about_subtitle", BuildConfig.VERSION_NAME),
                 onClick = { showAbout = !showAbout },
             )
             if (showAbout) {
                 Text(
-                    text = "Muify is a local-first music player. Audio plays only from files stored on this device — nothing is streamed, uploaded, or tracked. Internet Archive downloads are Creative Commons or public-domain recordings, and each track lists its licence and attribution. Spotify exports are used only to build your library on this device.",
+                    text = strings["sheet.profile.about_body"],
                     style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 17.sp),
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp),
@@ -1297,15 +1414,16 @@ fun AddMusicSheet(
     onAddTorrent: () -> Unit = {},
     onSyncFolders: () -> Unit = {},
 ) {
+    val strings = LocalStrings.current
     MuifySheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SheetHeader(title = "Add music", onClose = onDismiss)
+            SheetHeader(title = strings["sheet.add_music.title"], onClose = onDismiss)
             Text(
-                text = "Muify plays audio stored on this device. Choose where your next track comes from.",
+                text = strings["sheet.add_music.intro"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -1313,44 +1431,44 @@ fun AddMusicSheet(
             Spacer(Modifier.height(16.dp))
             SheetRow(
                 icon = Icons.Rounded.Search,
-                label = "Search Internet Archive",
-                subtitle = "Free Creative Commons and public-domain releases",
+                label = strings["sheet.action.search_archive"],
+                subtitle = strings["sheet.add_music.archive_subtitle"],
                 onClick = onSearchArchive,
             )
             SheetRow(
                 icon = Icons.Rounded.FolderOpen,
-                label = "Import audio files",
-                subtitle = "MP3, M4A, FLAC, OGG, WAV from this device",
+                label = strings["sheet.action.import_files"],
+                subtitle = strings["sheet.add_music.import_subtitle"],
                 onClick = onImportFiles,
             )
             SheetRow(
                 icon = Icons.Rounded.Sync,
-                label = "Sync phone folders",
-                subtitle = "Keep chosen folders on this phone mirrored into Muify",
+                label = strings["sheet.add_music.sync_folders"],
+                subtitle = strings["sheet.add_music.sync_folders_subtitle"],
                 onClick = onSyncFolders,
             )
             SheetRow(
                 icon = Icons.Rounded.UploadFile,
-                label = "Import Spotify library",
-                subtitle = "Playlist1.json, YourLibrary.json, or a Muify export — metadata only",
+                label = strings["sheet.add_music.import_spotify"],
+                subtitle = strings["sheet.add_music.import_spotify_subtitle"],
                 onClick = onImportBackup,
             )
             SheetRow(
                 icon = Icons.Rounded.Link,
-                label = "Add from link",
-                subtitle = "Direct https audio URL you have rights to",
+                label = strings["sheet.action.add_from_link"],
+                subtitle = strings["sheet.add_music.add_from_link_subtitle"],
                 onClick = onAddUrl,
             )
             if (torrentsEnabled) {
                 SheetRow(
                     icon = Icons.Rounded.Download,
-                    label = "Search or add torrents",
-                    subtitle = "Lossless-first search on Torrents-CSV, BT4G, Knaben & TPB, or add a magnet / .torrent",
+                    label = strings["sheet.add_music.torrents"],
+                    subtitle = strings["sheet.add_music.torrents_subtitle"],
                     onClick = onAddTorrent,
                 )
             }
             Text(
-                text = "Downloads are stored privately in Muify's app storage. Nothing from your library is uploaded.",
+                text = strings["sheet.add_music.footer"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1368,6 +1486,7 @@ fun DirectUrlSheet(
     vm: MuifyViewModel,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val overlays = LocalOverlays.current
     val library by vm.library.collectAsStateWithLifecycle()
     val attachTrack = overlays.directUrlAttachTrackId?.let { library.track(it) }
@@ -1416,7 +1535,11 @@ fun DirectUrlSheet(
                 .verticalScroll(rememberScrollState()),
         ) {
             SheetHeader(
-                title = if (attachTrack != null) "Add audio for track" else "Add from link",
+                title = if (attachTrack != null) {
+                    strings["sheet.direct_url.title_attach"]
+                } else {
+                    strings["sheet.action.add_from_link"]
+                },
                 onClose = onDismiss,
             )
             if (attachTrack != null) {
@@ -1453,7 +1576,7 @@ fun DirectUrlSheet(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Audio will be attached to this track.",
+                            text = strings["sheet.direct_url.attach_note"],
                             style = MuifyType.Caption,
                             color = MuifyColors.TextSecondary,
                         )
@@ -1469,7 +1592,7 @@ fun DirectUrlSheet(
                     MuifyTextField(
                         value = title,
                         onValueChange = { title = it },
-                        placeholder = "Title (optional)",
+                        placeholder = strings["sheet.direct_url.title_placeholder"],
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Words,
                             imeAction = ImeAction.Next,
@@ -1478,7 +1601,7 @@ fun DirectUrlSheet(
                     MuifyTextField(
                         value = artist,
                         onValueChange = { artist = it },
-                        placeholder = "Artist (optional)",
+                        placeholder = strings["sheet.direct_url.artist_placeholder"],
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Words,
                             imeAction = ImeAction.Next,
@@ -1487,7 +1610,7 @@ fun DirectUrlSheet(
                     MuifyTextField(
                         value = album,
                         onValueChange = { album = it },
-                        placeholder = "Album (optional)",
+                        placeholder = strings["sheet.direct_url.album_placeholder"],
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Words,
                             imeAction = ImeAction.Next,
@@ -1497,7 +1620,7 @@ fun DirectUrlSheet(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "AUDIO LINK",
+                text = strings["sheet.direct_url.audio_link"],
                 style = MuifyType.Overline,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -1557,7 +1680,7 @@ fun DirectUrlSheet(
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = "I have the right to download this audio and I'm not bypassing DRM.",
+                    text = strings["sheet.direct_url.rights"],
                     style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.weight(1f),
@@ -1579,14 +1702,14 @@ fun DirectUrlSheet(
                 horizontalArrangement = Arrangement.End,
             ) {
                 MuifyPillButton(
-                    text = "Download",
+                    text = strings["common.download"],
                     onClick = submit,
                     enabled = url.isNotBlank() && attested && !submitting,
                 )
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Only public https links are accepted. Muify validates the response is audio.",
+                text = strings["sheet.direct_url.footer"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -1605,6 +1728,8 @@ fun ConfirmDialog(
     state: ConfirmDialogState,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalStrings.current
+    val confirmLabel = state.confirmLabel.ifBlank { strings["common.confirm"] }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1636,11 +1761,11 @@ fun ConfirmDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MuifyTextButton(text = "Cancel", onClick = onDismiss)
+                    MuifyTextButton(text = strings["common.cancel"], onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
                     if (state.destructive) {
                         MuifyTextButton(
-                            text = state.confirmLabel,
+                            text = confirmLabel,
                             onClick = {
                                 state.onConfirm()
                                 onDismiss()
@@ -1649,7 +1774,7 @@ fun ConfirmDialog(
                         )
                     } else {
                         MuifyPillButton(
-                            text = state.confirmLabel,
+                            text = confirmLabel,
                             onClick = {
                                 state.onConfirm()
                                 onDismiss()

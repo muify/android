@@ -22,10 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.AppData
 import com.muify.app.model.Track
 import com.muify.app.playback.QueueEntry
@@ -78,6 +79,7 @@ import com.muify.app.ui.components.MuifyTextButton
 import com.muify.app.ui.components.rememberArtworkPalette
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -88,6 +90,7 @@ import kotlin.math.roundToInt
 fun QueueOverlay(vm: MuifyViewModel, onClose: () -> Unit) {
     val player by vm.player.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
+    val strings = LocalStrings.current
 
     // Structural fields only: the 250ms position tick must not recompose the queue.
     val queue by remember { derivedStateOf { player.queue } }
@@ -112,10 +115,10 @@ fun QueueOverlay(vm: MuifyViewModel, onClose: () -> Unit) {
         Column(modifier = Modifier.fillMaxSize()) {
             PlayerOverlayTopBar(
                 onClose = onClose,
-                closeDescription = "Close queue",
+                closeDescription = strings["player.close_queue"],
             ) {
                 Text(
-                    text = "Queue",
+                    text = strings["player.queue"],
                     style = MuifyType.RowTitle.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
@@ -136,10 +139,10 @@ fun QueueOverlay(vm: MuifyViewModel, onClose: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     EmptyState(
-                        icon = Icons.Rounded.QueueMusic,
-                        title = "Your queue is empty",
-                        subtitle = "Add songs to your queue from any track's three-dot menu.",
-                        primaryLabel = "Browse",
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        title = strings["player.queue_empty_title"],
+                        subtitle = strings["player.queue_empty_subtitle"],
+                        primaryLabel = strings["player.browse"],
                         onPrimary = onClose,
                     )
                 }
@@ -172,6 +175,7 @@ private fun QueueList(
     contextName: String,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val upcoming = if (currentIndex >= 0) queue.drop(currentIndex + 1) else queue
     val manualEntries = upcoming.filter { it.origin != QueueOrigin.CONTEXT }
     val contextEntries = upcoming.filter { it.origin == QueueOrigin.CONTEXT }
@@ -191,7 +195,7 @@ private fun QueueList(
     ) {
         item(key = "queue-now-playing-header", contentType = "header") {
             QueueSectionTitle(
-                title = "Now playing",
+                title = strings["player.now_playing"],
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
         }
@@ -207,9 +211,12 @@ private fun QueueList(
                         .heightIn(min = 40.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    QueueSectionTitle(title = "Next in queue", modifier = Modifier.weight(1f))
+                    QueueSectionTitle(
+                        title = strings["player.next_in_queue"],
+                        modifier = Modifier.weight(1f),
+                    )
                     MuifyTextButton(
-                        text = "Clear",
+                        text = strings["common.clear"],
                         onClick = vm::clearManualQueue,
                         color = MuifyColors.TextPrimary,
                     )
@@ -241,7 +248,11 @@ private fun QueueList(
             }
         }
         if (contextEntries.isNotEmpty()) {
-            val contextTitle = "Next from: ${contextName.ifBlank { "your library" }}"
+            val contextTitle = if (contextName.isBlank()) {
+                strings["player.next_from_library"]
+            } else {
+                strings.format("player.next_from", contextName)
+            }
             item(key = "queue-context-header", contentType = "header") {
                 Spacer(Modifier.height(24.dp))
                 QueueSectionTitle(
@@ -265,7 +276,7 @@ private fun QueueList(
         if (manualEntries.isEmpty() && contextEntries.isEmpty()) {
             item(key = "queue-end", contentType = "footer") {
                 Text(
-                    text = "End of queue",
+                    text = strings["player.end_of_queue"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     textAlign = TextAlign.Center,
@@ -292,6 +303,7 @@ private fun QueueSectionTitle(title: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun NowPlayingQueueRow(track: Track, isPlaying: Boolean) {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -311,7 +323,11 @@ private fun NowPlayingQueueRow(track: Track, isPlaying: Boolean) {
         Box(
             modifier = Modifier
                 .size(24.dp)
-                .semantics { contentDescription = if (isPlaying) "Now playing" else "Paused" },
+                .semantics {
+                    contentDescription = strings[
+                        if (isPlaying) "player.now_playing" else "common.paused"
+                    ]
+                },
             contentAlignment = Alignment.Center,
         ) {
             EqualizerBars(
@@ -338,6 +354,7 @@ private fun ManualQueueRow(
     onRemove: () -> Unit,
 ) {
     val latestOnRemove by rememberUpdatedState(onRemove)
+    val strings = LocalStrings.current
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -407,7 +424,7 @@ private fun ManualQueueRow(
                         )
                         .semantics {
                             customActions = listOf(
-                                CustomAccessibilityAction("Remove from queue") {
+                                CustomAccessibilityAction(strings["player.remove_from_queue"]) {
                                     latestOnRemove()
                                     true
                                 },
@@ -425,11 +442,11 @@ private fun ManualQueueRow(
                         .align(Alignment.CenterEnd)
                         .size(48.dp)
                         .semantics {
-                            contentDescription = "Reorder"
+                            contentDescription = strings["player.reorder"]
                             customActions = buildList {
                                 if (absoluteIndex > minIndex) {
                                     add(
-                                        CustomAccessibilityAction("Move up") {
+                                        CustomAccessibilityAction(strings["player.move_up"]) {
                                             latestOnMoveState.value(absoluteIndex, absoluteIndex - 1)
                                             true
                                         },
@@ -437,7 +454,7 @@ private fun ManualQueueRow(
                                 }
                                 if (absoluteIndex < maxIndex) {
                                     add(
-                                        CustomAccessibilityAction("Move down") {
+                                        CustomAccessibilityAction(strings["player.move_down"]) {
                                             latestOnMoveState.value(absoluteIndex, absoluteIndex + 1)
                                             true
                                         },
@@ -502,6 +519,7 @@ private fun ContextQueueRow(
     onRemove: () -> Unit,
 ) {
     val latestOnRemove by rememberUpdatedState(onRemove)
+    val strings = LocalStrings.current
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -538,7 +556,7 @@ private fun ContextQueueRow(
             // Visible, accessible alternative to swiping the row away.
             IconButton48(
                 icon = Icons.Rounded.Close,
-                contentDescription = "Remove from queue",
+                contentDescription = strings["player.remove_from_queue"],
                 onClick = onRemove,
                 iconSize = 20.dp,
                 tint = MuifyColors.TextSecondary,
@@ -557,7 +575,8 @@ private fun SwipeDeleteBackground(state: SwipeToDismissBoxState) {
     val density = LocalDensity.current
     val revealedWidth by remember(state, density) {
         derivedStateOf {
-            val offsetPx = runCatching { -state.requireOffset() }.getOrDefault(0f)
+            // Swipe offset sign depends on layout direction, so the revealed strip is |offset|.
+            val offsetPx = runCatching { abs(state.requireOffset()) }.getOrDefault(0f)
             with(density) { offsetPx.coerceAtLeast(0f).toDp() }
         }
     }

@@ -13,6 +13,9 @@ import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LocalImport
 import com.muify.app.data.LocalMetadataIndex
 import com.muify.app.data.LocalTrackMatcher
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.SyncedFileRecord
 import com.muify.app.model.SyncedFolder
 import com.muify.app.model.Track
@@ -88,7 +91,10 @@ class FolderSyncManager(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
+
     private val _progress = MutableStateFlow(FolderSyncProgress())
     val progress: StateFlow<FolderSyncProgress> = _progress.asStateFlow()
 
@@ -312,7 +318,13 @@ class FolderSyncManager(
     ) {
         if (!running.compareAndSet(false, true)) {
             if (manual) {
-                _messages.tryEmit(if (deepVerify) "Folder verification is already running" else "Folder sync is already running")
+                _messages.tryEmit(
+                    if (deepVerify) {
+                        strings["folder.already_running.verify"]
+                    } else {
+                        strings["folder.already_running.sync"]
+                    },
+                )
             }
             return
         }
@@ -321,7 +333,7 @@ class FolderSyncManager(
             try {
                 val folders = foldersProvider()
                 if (folders.isEmpty()) {
-                    if (manual) _messages.tryEmit("No synced phone folders yet")
+                    if (manual) _messages.tryEmit(strings["folder.none_synced"])
                     return@launch
                 }
                 var added = 0
@@ -343,7 +355,7 @@ class FolderSyncManager(
                         FolderSyncOutcome(
                             folderId = folder.id,
                             folderName = folder.name,
-                            error = error.message?.takeIf { it.isNotBlank() } ?: "Folder sync failed",
+                            error = error.message?.takeIf { it.isNotBlank() } ?: strings["folder.sync.failed"],
                         )
                     }
                     added += outcome.added
@@ -354,39 +366,83 @@ class FolderSyncManager(
                     failed += outcome.failed
                     verified += outcome.verified
                     verifyFailed += outcome.verifyFailed
-                    outcome.error?.let { errors += "“${folder.name}”: $it" }
+                    outcome.error?.let { errors += strings.format("folder.error.named", folder.name, it) }
                 }
                 val parts = buildList {
-                    if (added > 0) add("added $added")
-                    if (updated > 0) add("updated $updated")
-                    if (removed > 0) add("removed $removed")
-                    if (merged > 0) add("merged $merged duplicates")
-                    if (failed > 0) add("$failed failed")
+                    if (added > 0) add(strings.format("folder.part.added", added))
+                    if (updated > 0) add(strings.format("folder.part.updated", updated))
+                    if (removed > 0) add(strings.format("folder.part.removed", removed))
+                    if (merged > 0) add(strings.format("folder.part.merged", merged))
+                    if (failed > 0) add(strings.format("folder.part.failed", failed))
                 }
                 val summary = if (deepVerify) {
-                    val head = if (folders.size == 1) "Verified “${folders.first().name}”" else "Folder contents verified"
-                    val base = if (parts.isEmpty()) "$head — up to date" else "$head — ${parts.joinToString(", ")}"
+                    val head = if (folders.size == 1) {
+                        strings.format("folder.verify.head_single", folders.first().name)
+                    } else {
+                        strings["folder.verify.head_all"]
+                    }
+                    val base = if (parts.isEmpty()) {
+                        strings.format("folder.summary.up_to_date", head)
+                    } else {
+                        strings.format(
+                            "folder.summary.with_changes",
+                            head,
+                            parts.joinToString(strings["folder.list_separator"]),
+                        )
+                    }
                     buildString {
                         append(base)
-                        if (verified > 0) append(" · $verified ${if (verified == 1) "file" else "files"} checked")
-                        if (verifyFailed > 0) append(" · $verifyFailed couldn't be read")
+                        if (verified > 0) {
+                            append(
+                                strings.plural(
+                                    verified,
+                                    "folder.summary.files_checked.one",
+                                    "folder.summary.files_checked.many",
+                                ),
+                            )
+                        }
+                        if (verifyFailed > 0) {
+                            append(strings.format("folder.summary.verify_failed", verifyFailed))
+                        }
                     }
                 } else {
-                    val head = if (folders.size == 1) "Synced “${folders.first().name}”" else "Folder sync"
-                    if (parts.isEmpty()) {
-                        "$head — up to date" + if (unchanged > 0) " ($unchanged files)" else ""
+                    val head = if (folders.size == 1) {
+                        strings.format("folder.sync.head_single", folders.first().name)
                     } else {
-                        "$head — ${parts.joinToString(", ")}"
+                        strings["folder.sync.head_all"]
+                    }
+                    if (parts.isEmpty()) {
+                        strings.format("folder.summary.up_to_date", head) +
+                            if (unchanged > 0) strings.format("folder.summary.unchanged_files", unchanged) else ""
+                    } else {
+                        strings.format(
+                            "folder.summary.with_changes",
+                            head,
+                            parts.joinToString(strings["folder.list_separator"]),
+                        )
                     }
                 }
                 if (manual || parts.isNotEmpty() || errors.isNotEmpty()) {
-                    val withErrors = if (errors.isNotEmpty()) "$summary · ${errors.joinToString("; ")}" else summary
+                    val withErrors = if (errors.isNotEmpty()) {
+                        strings.format(
+                            "folder.summary.with_errors",
+                            summary,
+                            errors.joinToString(strings["folder.errors_separator"]),
+                        )
+                    } else {
+                        summary
+                    }
                     _messages.tryEmit(withErrors)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                _messages.tryEmit("Folder sync failed: ${error.message?.takeIf { it.isNotBlank() } ?: "unknown error"}")
+                _messages.tryEmit(
+                    strings.format(
+                        "folder.sync.failed_reason",
+                        error.message?.takeIf { it.isNotBlank() } ?: strings["folder.unknown_error"],
+                    ),
+                )
             } finally {
                 _progress.value = FolderSyncProgress()
                 running.set(false)
@@ -406,8 +462,9 @@ class FolderSyncManager(
         val treeUri = Uri.parse(folder.uri)
         val root = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull()
         if (root == null || !root.exists() || !root.canRead()) {
-            repository.updateFolderSyncResult(folder, ACCESS_LOST_RESULT)
-            return FolderSyncOutcome(folderId = folder.id, folderName = folder.name, error = ACCESS_LOST_RESULT)
+            val accessLost = strings["folder.access_lost"]
+            repository.updateFolderSyncResult(folder, accessLost)
+            return FolderSyncOutcome(folderId = folder.id, folderName = folder.name, error = accessLost)
         }
 
         val scan = scanFolder(root)
@@ -426,7 +483,7 @@ class FolderSyncManager(
         if (!manual && !deepVerify && !scan.hadErrors &&
             folder.scanFingerprint.isNotEmpty() &&
             folder.scanFingerprint == fingerprint &&
-            folder.lastResult != ACCESS_LOST_RESULT &&
+            !isAccessLostResult(folder.lastResult) &&
             folder.files.all { it.trackId in localAudioAvailable }
         ) {
             return FolderSyncOutcome(folderId = folder.id, folderName = folder.name, unchanged = folder.files.size)
@@ -705,15 +762,19 @@ class FolderSyncManager(
 
         val removedFiles = effectiveRemovals.size
         val summaryParts = buildList {
-            if (added > 0) add("Added $added")
-            if (updated > 0) add("Updated $updated")
-            if (removedFiles > 0) add("Removed $removedFiles")
-            if (merged > 0) add("Merged $merged duplicates")
-            if (failed > 0) add("$failed unreadable")
-            if (isNotEmpty()) add("$unchanged unchanged")
-            if (scan.hadErrors) add("some folders couldn't be read")
+            if (added > 0) add(strings.format("folder.result.added", added))
+            if (updated > 0) add(strings.format("folder.result.updated", updated))
+            if (removedFiles > 0) add(strings.format("folder.result.removed", removedFiles))
+            if (merged > 0) add(strings.format("folder.result.merged", merged))
+            if (failed > 0) add(strings.format("folder.result.unreadable", failed))
+            if (isNotEmpty()) add(strings.format("folder.result.unchanged", unchanged))
+            if (scan.hadErrors) add(strings["folder.result.partial_scan"])
         }
-        val lastResult = if (summaryParts.isEmpty()) "Up to date" else summaryParts.joinToString(" · ")
+        val lastResult = if (summaryParts.isEmpty()) {
+            strings["folder.result.up_to_date"]
+        } else {
+            summaryParts.joinToString(" · ")
+        }
         val updatedFolder = folder.copy(
             files = newRecords,
             lastSyncedAt = now(),
@@ -787,6 +848,12 @@ class FolderSyncManager(
         val file = repository.audioFile(track) ?: return false
         return file.exists() && file.length() > 0L
     }
+
+    /** Checks the current and previously persisted access-lost messages across supported languages. */
+    private fun isAccessLostResult(result: String): Boolean =
+        result == strings["folder.access_lost"] ||
+            result == stringsFor(AppLanguage.EN)["folder.access_lost"] ||
+            result == stringsFor(AppLanguage.FA)["folder.access_lost"]
 
     private fun deleteAudio(local: LocalImport) {
         if (local.audioRelativePath.isNotBlank()) {
@@ -922,7 +989,6 @@ class FolderSyncManager(
     companion object {
         private const val MAX_DIRECTORIES = 2_000
         private const val MAX_FILES = 20_000
-        private const val ACCESS_LOST_RESULT = "Folder access was lost. Remove it and choose the folder again."
 
         /** ContentObserver bursts (a batch copy fires many callbacks) are coalesced for this long. */
         const val AUTO_CHECK_DEBOUNCE_MS = 1_200L

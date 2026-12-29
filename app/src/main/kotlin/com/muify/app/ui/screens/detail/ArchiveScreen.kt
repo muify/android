@@ -27,8 +27,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Close
@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Track
 import com.muify.app.model.formatDuration
 import com.muify.app.source.ArchiveItem
@@ -83,6 +84,7 @@ import com.muify.app.ui.components.IconButton48
 import com.muify.app.ui.components.PlayFab
 import com.muify.app.ui.components.ScreenTopBar
 import com.muify.app.ui.components.rememberSeedGradient
+import com.muify.app.ui.components.rtlMirror
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 import kotlinx.coroutines.CancellationException
@@ -103,6 +105,7 @@ fun ArchiveScreen(
     identifier: String,
     onBack: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     var retryKey by remember(identifier) { mutableIntStateOf(0) }
     var loadState by remember(identifier) { mutableStateOf<ArchiveLoadState>(ArchiveLoadState.Loading) }
 
@@ -113,7 +116,7 @@ fun ArchiveScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            ArchiveLoadState.Error(archiveErrorMessage(error))
+            ArchiveLoadState.Error(archiveErrorMessage(error, strings))
         }
     }
 
@@ -144,10 +147,11 @@ fun ArchiveScreen(
 
 @Composable
 private fun ArchiveLoading(onBack: () -> Unit) {
+    val strings = LocalStrings.current
     Box(Modifier.fillMaxSize().background(MuifyColors.Base)) {
         IconButton48(
-            icon = Icons.Rounded.ArrowBackIosNew,
-            contentDescription = "Back",
+            icon = Icons.AutoMirrored.Rounded.ArrowBackIos,
+            contentDescription = strings["common.back"],
             onClick = onBack,
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -168,7 +172,7 @@ private fun ArchiveLoading(onBack: () -> Unit) {
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Loading release…",
+                text = strings["archive.loading"],
                 style = MuifyType.Body,
                 color = MuifyColors.TextSecondary,
                 textAlign = TextAlign.Center,
@@ -183,6 +187,7 @@ private fun ArchiveErrorState(
     onBack: () -> Unit,
     onRetry: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     Column(Modifier.fillMaxSize().background(MuifyColors.Base)) {
         ScreenTopBar(title = "", onBack = onBack)
         Box(
@@ -193,11 +198,11 @@ private fun ArchiveErrorState(
         ) {
             EmptyState(
                 icon = Icons.Rounded.ErrorOutline,
-                title = "Couldn't load this release",
+                title = strings["archive.error.title"],
                 subtitle = message,
-                primaryLabel = "Retry",
+                primaryLabel = strings["common.retry"],
                 onPrimary = onRetry,
-                secondaryLabel = "Back",
+                secondaryLabel = strings["common.back"],
                 onSecondary = onBack,
             )
         }
@@ -206,6 +211,7 @@ private fun ArchiveErrorState(
 
 @Composable
 private fun ArchiveNoTracksState(onBack: () -> Unit) {
+    val strings = LocalStrings.current
     Column(Modifier.fillMaxSize().background(MuifyColors.Base)) {
         ScreenTopBar(title = "", onBack = onBack)
         Box(
@@ -216,9 +222,9 @@ private fun ArchiveNoTracksState(onBack: () -> Unit) {
         ) {
             EmptyState(
                 icon = Icons.Rounded.MusicNote,
-                title = "No downloadable audio",
-                subtitle = "This release doesn't have per-track MP3 files. Try another result from the Internet Archive.",
-                secondaryLabel = "Back",
+                title = strings["archive.empty.title"],
+                subtitle = strings["archive.empty.subtitle"],
+                secondaryLabel = strings["common.back"],
                 onSecondary = onBack,
             )
         }
@@ -240,6 +246,7 @@ private fun ArchiveContent(
     val player by vm.player.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val uriHandler = LocalUriHandler.current
+    val strings = LocalStrings.current
 
     val tracks = item.tracks
     val coverUrl = remember(item.coverUrl) { item.coverUrl.takeIf { it.isNotBlank() } }
@@ -273,7 +280,7 @@ private fun ArchiveContent(
     val onOpenSource: () -> Unit = {
         if (isWebUrl(item.pageUrl)) {
             runCatching { uriHandler.openUri(item.pageUrl) }
-                .onFailure { vm.showMessage("Couldn't open the source page.") }
+                .onFailure { vm.showMessage(strings["archive.open_source_failed"]) }
         }
     }
 
@@ -383,12 +390,13 @@ private fun ArchiveHero(
     onDownload: () -> Unit,
     onOpenSource: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val description = remember(item.description) { item.description.trim() }
     DetailHero(palette = palette) {
         DetailHeroCover {
             CoverArt(
                 coverUrl = coverUrl,
-                contentDescription = "${item.title} cover",
+                contentDescription = strings.format("archive.cover_description", item.title),
                 modifier = Modifier.matchParentSize(),
                 cornerRadius = 8.dp,
                 shape = RoundedCornerShape(8.dp),
@@ -442,8 +450,9 @@ private fun ArchiveHero(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveMetaRow(item: ArchiveItem) {
-    val meta = remember(item.year, item.tracks) { archiveMetaLine(item.year, item.tracks) }
-    val license = item.licenseLabel.trim().ifEmpty { "Licence not specified" }
+    val strings = LocalStrings.current
+    val meta = remember(item.year, item.tracks, strings) { archiveMetaLine(item.year, item.tracks, strings) }
+    val license = item.licenseLabel.trim().ifEmpty { strings["archive.license_unspecified"] }
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -495,6 +504,7 @@ private fun ArchiveDescription(
     var expanded by rememberSaveable(identifier) { mutableStateOf(false) }
     var overflows by remember(identifier, text) { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = text,
@@ -524,7 +534,7 @@ private fun ArchiveDescription(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = if (expanded) "…less" else "…more",
+                    text = if (expanded) strings["detail.less"] else strings["detail.more"],
                     style = MuifyType.BodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -536,6 +546,7 @@ private fun ArchiveDescription(
 
 @Composable
 private fun SourcePageLink(onClick: () -> Unit) {
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
@@ -552,7 +563,7 @@ private fun SourcePageLink(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "View source page",
+            text = strings["archive.view_source"],
             style = MuifyType.BodySmall.copy(fontWeight = FontWeight.SemiBold),
             color = MuifyColors.TextPrimary,
             maxLines = 1,
@@ -562,7 +573,9 @@ private fun SourcePageLink(onClick: () -> Unit) {
             imageVector = Icons.Rounded.OpenInNew,
             contentDescription = null,
             tint = MuifyColors.TextPrimary,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier
+                .size(16.dp)
+                .rtlMirror(),
         )
     }
 }
@@ -579,6 +592,7 @@ private fun ArchiveActionsRow(
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -590,11 +604,11 @@ private fun ArchiveActionsRow(
             size = 56.dp,
             isPlaying = isPlaying,
             onClick = onPlay,
-            contentDescription = if (isPlaying) "Pause release" else "Play release",
+            contentDescription = strings[if (isPlaying) "archive.pause_release" else "archive.play_release"],
         )
         CircleOutlineButton(
             icon = Icons.Rounded.Shuffle,
-            contentDescription = "Shuffle release",
+            contentDescription = strings["archive.shuffle_release"],
             onClick = onShuffle,
             enabled = shuffleEnabled,
             active = shuffleActive,
@@ -605,11 +619,13 @@ private fun ArchiveActionsRow(
                 ArchiveDownloadVisual.DONE -> Icons.Rounded.DownloadDone
                 else -> Icons.Rounded.DownloadForOffline
             },
-            contentDescription = when (downloadVisual) {
-                ArchiveDownloadVisual.DONE -> "All tracks downloaded"
-                ArchiveDownloadVisual.DOWNLOADING -> "Downloading release"
-                ArchiveDownloadVisual.REMOTE -> "Download release"
-            },
+            contentDescription = strings[
+                when (downloadVisual) {
+                    ArchiveDownloadVisual.DONE -> "archive.all_downloaded"
+                    ArchiveDownloadVisual.DOWNLOADING -> "archive.downloading_release"
+                    ArchiveDownloadVisual.REMOTE -> "archive.download_release"
+                },
+            ],
             onClick = onDownload,
             enabled = downloadEnabled,
             active = downloadVisual != ArchiveDownloadVisual.REMOTE,
@@ -622,6 +638,7 @@ private fun ArchiveDownloadBanner(
     progress: ArchiveDownloadProgress,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -635,7 +652,7 @@ private fun ArchiveDownloadBanner(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = progress.label,
+                text = progress.label(strings),
                 style = DetailMetaStyle.copy(fontWeight = FontWeight.SemiBold),
                 color = MuifyColors.TextPrimary,
                 maxLines = 1,
@@ -646,7 +663,7 @@ private fun ArchiveDownloadBanner(
             if (percent != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "$percent%",
+                    text = strings.format("archive.download.percent", percent),
                     style = MuifyType.Time,
                     color = MuifyColors.TextSecondary,
                     maxLines = 1,
@@ -712,6 +729,7 @@ private fun ArchiveTrackRow(
     onRetryClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     val rowModifier = modifier
         .fillMaxWidth()
@@ -737,7 +755,7 @@ private fun ArchiveTrackRow(
         .then(
             if (isCurrent) {
                 Modifier.semantics {
-                    stateDescription = if (isPlaying) "Now playing" else "Paused"
+                    stateDescription = strings[if (isPlaying) "archive.now_playing" else "common.paused"]
                 }
             } else {
                 Modifier
@@ -792,7 +810,7 @@ private fun ArchiveTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val failure = rowState.failureMessage
+            val failure = rowState.failureMessage(strings)
             if (failure != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -823,6 +841,7 @@ private fun ArchiveTrackTrailing(
     onCancelClick: () -> Unit,
     onRetryClick: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val durationLabel = if (track.durationMs > 0L) formatDuration(track.durationMs) else null
     when (rowState.status) {
         ArchiveRowStatus.PLAYABLE -> {
@@ -838,7 +857,7 @@ private fun ArchiveTrackTrailing(
                 Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Downloaded",
+                        contentDescription = strings["common.downloaded"],
                         tint = MuifyColors.Green,
                         modifier = Modifier.size(18.dp),
                     )
@@ -861,7 +880,7 @@ private fun ArchiveTrackTrailing(
                 Spacer(Modifier.width(2.dp))
                 IconButton48(
                     icon = Icons.Rounded.Close,
-                    contentDescription = "Cancel download of ${track.title}",
+                    contentDescription = strings.format("archive.cancel_download", track.title),
                     onClick = onCancelClick,
                     tint = MuifyColors.TextSecondary,
                     iconSize = 18.dp,
@@ -881,7 +900,7 @@ private fun ArchiveTrackTrailing(
                 }
                 IconButton48(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "Retry download of ${track.title}",
+                    contentDescription = strings.format("archive.retry_download", track.title),
                     onClick = onRetryClick,
                     iconSize = 20.dp,
                 )
@@ -900,7 +919,7 @@ private fun ArchiveTrackTrailing(
                 }
                 IconButton48(
                     icon = Icons.Rounded.Download,
-                    contentDescription = "Download ${track.title}",
+                    contentDescription = strings.format("archive.download_track", track.title),
                     onClick = onDownloadClick,
                     iconSize = 22.dp,
                 )
@@ -915,9 +934,10 @@ private fun ArchiveRowSpinner(
     trackTitle: String,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val spinnerModifier = modifier
         .size(20.dp)
-        .semantics { contentDescription = "Downloading $trackTitle" }
+        .semantics { contentDescription = strings.format("archive.downloading_track", trackTitle) }
     if (progress != null) {
         CircularProgressIndicator(
             progress = { progress },
@@ -945,29 +965,30 @@ private fun ArchiveFooter(
     playableCount: Int,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val trackCount = item.tracks.size
     val allDownloaded = trackCount > 0 && playableCount >= trackCount
     Column(modifier = modifier.fillMaxWidth()) {
         when {
             allDownloaded -> {
-                FooterSummaryRow(text = "All tracks on this device")
+                FooterSummaryRow(text = strings["archive.footer.all_on_device"])
                 Spacer(Modifier.height(12.dp))
             }
             playableCount > 0 -> {
-                FooterSummaryRow(text = "$playableCount of $trackCount tracks on this device")
+                FooterSummaryRow(text = strings.format("archive.footer.partial", playableCount, trackCount))
                 Spacer(Modifier.height(12.dp))
             }
         }
         if (item.truncated) {
             Text(
-                text = "Showing the first $trackCount tracks from this release.",
+                text = strings.format("archive.footer.truncated", trackCount),
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
             )
             Spacer(Modifier.height(8.dp))
         }
         Text(
-            text = archiveAttributionNotice(item.pageUrl),
+            text = archiveAttributionNotice(item.pageUrl, strings),
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )

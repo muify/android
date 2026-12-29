@@ -1,5 +1,8 @@
 package com.muify.app.download
 
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.Track
 import com.muify.app.search.MatchVerdict
 import com.muify.app.search.RankedCandidate
@@ -57,7 +60,9 @@ class LegalSourceResolver(
     private val archive: InternetArchiveSource,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
     private val cache = java.util.concurrent.ConcurrentHashMap<String, List<LegalSourceMatch>>()
 
     suspend fun findMatches(

@@ -7,6 +7,9 @@ import android.util.Log
 import com.muify.app.data.LibraryRepository
 import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LocalImportSource
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.SourceKind
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +61,10 @@ class TorrentEngine(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
+
     private val _tasks = MutableStateFlow<List<TorrentTask>>(emptyList())
     val tasks: StateFlow<List<TorrentTask>> = _tasks.asStateFlow()
 
@@ -87,22 +93,24 @@ class TorrentEngine(
     /** Parses a .torrent's metadata without starting a download. Runs off the main thread. */
     suspend fun inspect(torrentBytes: ByteArray): TorrentPreview = withContext(io) {
         ensureNative()
-        if (torrentBytes.isEmpty()) throw IllegalArgumentException("That .torrent file is empty.")
-        if (torrentBytes.size > MAX_TORRENT_BYTES) throw IllegalArgumentException("That .torrent file is too large (max 5 MB).")
+        if (torrentBytes.isEmpty()) throw IllegalArgumentException(strings["torrent_manager.error.empty_torrent"])
+        if (torrentBytes.size > MAX_TORRENT_BYTES) {
+            throw IllegalArgumentException(strings["torrent_manager.error.torrent_too_large"])
+        }
         val info = try {
             TorrentInfo(torrentBytes)
         } catch (error: Throwable) {
-            throw IllegalArgumentException("That file isn't a valid .torrent.", error)
+            throw IllegalArgumentException(strings["torrent_manager.error.invalid_torrent"], error)
         }
-        if (!info.isValid()) throw IllegalArgumentException("That file isn't a valid .torrent.")
-        if (!info.hasV1()) throw IllegalArgumentException("This torrent only supports BitTorrent v2. Muify currently needs a v1 (SHA-1) torrent.")
+        if (!info.isValid()) throw IllegalArgumentException(strings["torrent_manager.error.invalid_torrent"])
+        if (!info.hasV1()) throw IllegalArgumentException(strings["torrent_manager.error.v2_unsupported"])
         val storage = info.files()
         val pairs = ArrayList<Pair<String, Long>>(storage.numFiles())
         for (index in 0 until storage.numFiles()) {
             pairs += storage.filePath(index) to storage.fileSize(index)
         }
         val files = TorrentUtils.toFileEntries(pairs)
-        if (files.isEmpty()) throw IllegalArgumentException("That torrent doesn't contain any files.")
+        if (files.isEmpty()) throw IllegalArgumentException(strings["torrent_manager.error.torrent_no_files"])
         val magnet = runCatching { info.makeMagnetUri() }.getOrNull().orEmpty().takeIf { it.isNotBlank() }
         TorrentPreview(
             sourceKind = TorrentSourceKind.TORRENT_FILE,
@@ -111,7 +119,7 @@ class TorrentEngine(
             totalBytes = info.totalSize(),
             files = files,
             magnetUri = magnet,
-            suggestedOrigin = "Torrent file",
+            suggestedOrigin = strings["torrent_manager.origin.torrent_file"],
         )
     }
 
@@ -135,15 +143,15 @@ class TorrentEngine(
     ): TorrentTask = withContext(io) {
         ensureNative()
         if (repository.data.value.settings.downloadOverWifiOnly && !isOnUnmeteredNetwork()) {
-            throw IOException("Torrent downloads wait for Wi-Fi. Connect to Wi-Fi, or turn off Wi-Fi-only in Settings.")
+            throw IOException(strings["torrent_manager.error.wifi_only"])
         }
         val sourceKind = sourceKindOverride ?: preview.sourceKind
         val id = "tor-" + UUID.randomUUID().toString().replace("-", "").take(12)
         val magnet = preview.magnetUri?.takeIf { TorrentUtils.isValidMagnet(it) }
         if (sourceKind == TorrentSourceKind.MAGNET) {
-            if (magnet == null) throw IllegalArgumentException("That magnet link doesn't contain a supported BitTorrent v1 info hash.")
+            if (magnet == null) throw IllegalArgumentException(strings["torrent_manager.error.bad_magnet"])
         } else if (torrentBytes == null || torrentBytes.isEmpty()) {
-            throw IllegalArgumentException("The .torrent data is missing.")
+            throw IllegalArgumentException(strings["torrent_manager.error.missing_torrent_data"])
         }
         val saveDirName = "dl-$id"
         val hasMetadata = preview.metadataAvailable
@@ -152,14 +160,16 @@ class TorrentEngine(
             val audioIndices = preview.audioFiles.map { it.index }.toSet()
             val candidate = if (smartTarget != null) {
                 val index = SmartTorrentMatcher.selectBestAudioFile(preview.files, smartTarget, allowSingleFileFallback)
-                    ?: throw IllegalArgumentException("No matching audio file found for “${smartTarget.title}” in this torrent.")
+                    ?: throw IllegalArgumentException(
+                        strings.format("torrent_manager.error.no_matching_audio", smartTarget.title),
+                    )
                 setOf(index).filter { it in audioIndices }.toSet()
             } else {
                 (selectedFileIndices ?: TorrentUtils.defaultSelection(preview.files))
                     .filter { it in audioIndices }
                     .toSet()
             }
-            if (candidate.isEmpty()) throw IllegalArgumentException("Select at least one audio file.")
+            if (candidate.isEmpty()) throw IllegalArgumentException(strings["torrent_manager.error.select_audio"])
             candidate
         } else {
             emptySet()
@@ -172,7 +182,7 @@ class TorrentEngine(
             infoHash = preview.infoHash,
             sourceKind = sourceKind.name,
             sourceUri = if (sourceKind == TorrentSourceKind.MAGNET) magnet.orEmpty() else preview.sourceUri,
-            originLabel = originLabel.ifBlank { "Torrent" },
+            originLabel = originLabel.ifBlank { strings["torrent_manager.origin.default"] },
             licenseLabel = licenseLabel.trim(),
             licenseUrl = licenseUrl?.trim()?.takeIf { it.isNotBlank() },
             sourcePageUrl = sourcePageUrl?.trim()?.takeIf { it.isNotBlank() },
@@ -217,13 +227,13 @@ class TorrentEngine(
     suspend fun setSelectedFiles(taskId: String, selected: Set<Int>): TorrentTask = withContext(io) {
         engineMutex.withLock {
             val task = _tasks.value.firstOrNull { it.id == taskId }
-                ?: throw IllegalArgumentException("That torrent is no longer in the list.")
-            if (task.isImportingOrDone()) throw IllegalStateException("Files can only be changed while a torrent is active or paused.")
-            if (task.isSmartTarget) throw IllegalStateException("File selection is locked for automatic best-match downloads.")
-            if (!task.metadataReady) throw IllegalStateException("The file list hasn't arrived yet.")
+                ?: throw IllegalArgumentException(strings["torrent_manager.error.task_gone"])
+            if (task.isImportingOrDone()) throw IllegalStateException(strings["torrent_manager.error.files_locked_state"])
+            if (task.isSmartTarget) throw IllegalStateException(strings["torrent_manager.error.files_locked_auto"])
+            if (!task.metadataReady) throw IllegalStateException(strings["torrent_manager.error.files_not_ready"])
             val audioIndices = task.audioFiles.map { it.index }.toSet()
             val clean = selected.filter { it in audioIndices }.toSet()
-            if (clean.isEmpty()) throw IllegalArgumentException("Select at least one audio file.")
+            if (clean.isEmpty()) throw IllegalArgumentException(strings["torrent_manager.error.select_audio"])
             val total = task.files.filter { it.index in clean }.sumOf { it.sizeBytes }
             ensureFreeSpace(total)
             val updated = task.copy(
@@ -443,7 +453,7 @@ class TorrentEngine(
             }
         } catch (error: Throwable) {
             Log.e(TAG, "libtorrent4j native library unavailable", error)
-            throw IllegalStateException("Torrent engine isn't available on this device.", error)
+            throw IllegalStateException(strings["torrent_manager.error.engine_unavailable"], error)
         }
     }
 
@@ -474,9 +484,9 @@ class TorrentEngine(
             metadataStartedAt[task.id] = now()
         } else {
             val bytes = runCatching { torrentFile(task.id).readBytes() }.getOrNull()
-                ?: throw IllegalStateException("The saved .torrent file is missing. Add the torrent again.")
+                ?: throw IllegalStateException(strings["torrent_manager.error.saved_torrent_missing"])
             val info = TorrentInfo(bytes)
-            if (!info.isValid()) throw IllegalStateException("The saved .torrent file is invalid.")
+            if (!info.isValid()) throw IllegalStateException(strings["torrent_manager.error.saved_torrent_invalid"])
             val priorities = buildPriorities(info.numFiles(), task.selectedFileIndices)
             val locators = TorrentBencode.locators(bytes)
             val params = AddTorrentParams()
@@ -497,7 +507,7 @@ class TorrentEngine(
 
     private suspend fun startExistingTaskLocked(task: TorrentTask) {
         if (repository.data.value.settings.downloadOverWifiOnly && !isOnUnmeteredNetwork()) {
-            throw IOException("Torrent downloads wait for Wi-Fi. Connect to Wi-Fi, or turn off Wi-Fi-only in Settings.")
+            throw IOException(strings["torrent_manager.error.wifi_only"])
         }
         runCatching {
             val handle = handleFor(task)
@@ -585,7 +595,7 @@ class TorrentEngine(
             if (handle == null || !handle.isValid()) {
                 val started = metadataStartedAt[taskId]
                 if (!task.metadataReady && started != null && now() - started > METADATA_TIMEOUT_MS) {
-                    markFailedAndRemoveHandle(taskId, "Couldn't fetch torrent details. Check the magnet link and your connection, then tap retry.")
+                    markFailedAndRemoveHandle(taskId, strings["torrent_manager.error.metadata_timeout"])
                 }
                 continue
             }
@@ -630,7 +640,10 @@ class TorrentEngine(
                 val selected = if (smartTarget != null) {
                     val index = SmartTorrentMatcher.selectBestAudioFile(entries, smartTarget, current.targetAllowSingleFile)
                     if (index == null) {
-                        markFailedAndRemoveHandle(taskId, "No matching audio file found for “${smartTarget.title}” in this torrent.")
+                        markFailedAndRemoveHandle(
+                            taskId,
+                            strings.format("torrent_manager.error.no_matching_audio", smartTarget.title),
+                        )
                         continue
                     }
                     setOf(index)
@@ -640,12 +653,12 @@ class TorrentEngine(
                     current.selectedFileIndices.filter { idx -> entries.any { it.index == idx && it.audio } }.toSet()
                 }
                 if (selected.isEmpty()) {
-                    markFailedAndRemoveHandle(taskId, "No audio files were found in this torrent.")
+                    markFailedAndRemoveHandle(taskId, strings["torrent_manager.error.no_audio_files"])
                     continue
                 }
                 val total = entries.filter { it.index in selected }.sumOf { it.sizeBytes }
                 if (usableSpaceBytes() < total + MIN_FREE_MARGIN_BYTES) {
-                    markFailedAndRemoveHandle(taskId, "Not enough free storage for this torrent. Free up space and tap retry.")
+                    markFailedAndRemoveHandle(taskId, strings["torrent_manager.error.not_enough_space_retry"])
                     continue
                 }
                 applyPriorities(handle, taskId, entries.size, selected)
@@ -734,7 +747,7 @@ class TorrentEngine(
             }
             val selected = snapshot.selectedAudioFiles
             if (selected.isEmpty()) {
-                finishImport(taskId, TorrentTaskStatus.FAILED, error = "No audio files were selected.")
+                finishImport(taskId, TorrentTaskStatus.FAILED, error = strings["torrent_manager.error.no_audio_selected"])
                 return
             }
             val saveDir = saveDir(snapshot)
@@ -744,7 +757,11 @@ class TorrentEngine(
             }
             val missing = selected.filter { entry -> located.none { it.first.index == entry.index } }
             if (located.isEmpty()) {
-                finishImport(taskId, TorrentTaskStatus.FAILED, error = "The downloaded audio files couldn't be found on disk. Tap retry.")
+                finishImport(
+                    taskId,
+                    TorrentTaskStatus.FAILED,
+                    error = strings["torrent_manager.error.files_missing_on_disk"],
+                )
                 return
             }
             val meta = LocalImportSource(
@@ -763,15 +780,20 @@ class TorrentEngine(
             val failureDetail = failedNames.firstOrNull().orEmpty()
             val error = when {
                 failedNames.isNotEmpty() && importedCount > 0 ->
-                    "Imported $importedCount of ${selected.size} files; ${failedNames.size} couldn't be imported."
-                failedNames.isNotEmpty() && failureDetail.contains("duration mismatch", ignoreCase = true) ->
-                    "The matched file's duration didn't match this track."
-                failedNames.isNotEmpty() && failureDetail.contains("target track missing", ignoreCase = true) ->
-                    "The target track is no longer in your library."
-                failedNames.isNotEmpty() && failureDetail.contains("exactly one", ignoreCase = true) ->
-                    "Expected exactly one matching audio file in this torrent."
+                    strings.format(
+                        "torrent_manager.import.partial",
+                        importedCount,
+                        selected.size,
+                        failedNames.size,
+                    )
+                failedNames.isNotEmpty() && isImportFailure(failureDetail, "data.local_import.fail.duration_mismatch", "duration mismatch") ->
+                    strings["torrent_manager.import.duration_mismatch"]
+                failedNames.isNotEmpty() && isImportFailure(failureDetail, "data.local_import.fail.target_missing", "target track missing") ->
+                    strings["torrent_manager.import.target_missing"]
+                failedNames.isNotEmpty() && isImportFailure(failureDetail, "data.local_import.fail.single_file", "exactly one") ->
+                    strings["torrent_manager.import.expected_one"]
                 failedNames.isNotEmpty() ->
-                    "The downloaded files couldn't be read as audio."
+                    strings["torrent_manager.import.unreadable"]
                 else -> null
             }
             val status = if (importedCount > 0 || failedNames.isEmpty()) TorrentTaskStatus.COMPLETED else TorrentTaskStatus.FAILED
@@ -788,7 +810,11 @@ class TorrentEngine(
             }
         } catch (error: Throwable) {
             Log.w(TAG, "Torrent import failed for $taskId", error)
-            finishImport(taskId, TorrentTaskStatus.FAILED, error = error.message?.takeIf { it.isNotBlank() } ?: "Downloaded files couldn't be imported.")
+            finishImport(
+                taskId,
+                TorrentTaskStatus.FAILED,
+                error = error.message?.takeIf { it.isNotBlank() } ?: strings["torrent_manager.import.failed_generic"],
+            )
         } finally {
             completing.remove(taskId)
         }
@@ -920,7 +946,7 @@ class TorrentEngine(
     private fun ensureFreeSpace(requiredBytes: Long) {
         val free = usableSpaceBytes()
         if (free < requiredBytes + MIN_FREE_MARGIN_BYTES) {
-            throw IOException("Not enough free storage for this torrent. Free up space and try again.")
+            throw IOException(strings["torrent_manager.error.not_enough_space"])
         }
     }
 
@@ -968,7 +994,7 @@ class TorrentEngine(
         return when {
             message.isNotBlank() && (message.contains("storage", true) || message.contains("torrent", true) || message.contains("magnet", true)) -> message
             message.isNotBlank() -> message
-            else -> "Couldn't start that torrent."
+            else -> strings["torrent_manager.error.start_failed"]
         }
     }
 
@@ -976,13 +1002,17 @@ class TorrentEngine(
         val message = raw.orEmpty()
         return when {
             message.contains("No space left", ignoreCase = true) || message.contains("ENOSPC", ignoreCase = true) ->
-                "Storage filled up during the torrent download. Free up space and tap retry."
+                strings["torrent_manager.error.storage_filled"]
             message.contains("Permission denied", ignoreCase = true) ->
-                "Muify couldn't write the downloaded files."
-            message.isNotBlank() -> "Torrent error: $message"
-            else -> "Torrent download failed. Tap retry."
+                strings["torrent_manager.error.write_failed"]
+            message.isNotBlank() -> strings.format("torrent_manager.error.torrent_error", message)
+            else -> strings["torrent_manager.error.download_failed"]
         }
     }
+
+    /** Matches a LocalFileImporter failure reason in the current language or its English sentinel. */
+    private fun isImportFailure(detail: String, key: String, englishMarker: String): Boolean =
+        detail.contains(englishMarker, ignoreCase = true) || detail.contains(strings[key], ignoreCase = true)
 
     // ---------------------------------------------------------------------------------------------
     // Persistence

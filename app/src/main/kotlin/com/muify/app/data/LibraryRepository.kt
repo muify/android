@@ -4,12 +4,16 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.muify.app.BuildConfig
+import com.muify.app.cloud.AccountDefaults
 import com.muify.app.cloud.CloudCatalog
 import com.muify.app.cloud.CloudMerge
 import com.muify.app.cloud.CloudMergeReport
 import com.muify.app.cloud.CloudStatusApplyResult
+import com.muify.app.cloud.CloudTokenProvider
 import com.muify.app.cloud.CloudTrackStatusDto
 import com.muify.app.debug.Diagnostics
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.AlbumIdentityMigration
 import com.muify.app.model.AlbumProfile
@@ -30,6 +34,8 @@ import com.muify.app.model.SourceKind
 import com.muify.app.model.TelegramSyncState
 import com.muify.app.model.Track
 import com.muify.app.model.UNKNOWN_ALBUM
+import com.muify.app.model.normalized
+import com.muify.app.model.patched
 import com.muify.app.model.stableId
 import com.muify.app.playback.QueueSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
@@ -87,6 +93,21 @@ internal data class SyncStateFile(
     val cloud: CloudArchiveState = CloudArchiveState(),
 )
 
+/**
+ * Extracts a legacy plaintext `cloud.token` value from an older library.json / sync_state.json
+ * document. The token field is transient now, so this is only used once to migrate existing
+ * installs into secure storage. Matches only the direct `token` member near the start of the
+ * `cloud` object (its historical field order) to stay cheap on multi-MB library files.
+ */
+internal fun extractLegacyCloudToken(text: String): String? {
+    if (text.isEmpty() || !text.contains("\"token\"")) return null
+    val match = LEGACY_CLOUD_TOKEN_PATTERN.find(text) ?: return null
+    return match.groupValues[1].trim().takeIf { it.isNotEmpty() }
+}
+
+private val LEGACY_CLOUD_TOKEN_PATTERN =
+    Regex("\"cloud\"\\s*:\\s*\\{[^}]*?\"token\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+
 /** Serializes the sync-state sidecar (Telegram + cloud cursors, watermarks and token). */
 internal fun encodeSyncStateJson(json: Json, data: AppData): String =
     json.encodeToString(
@@ -121,6 +142,7 @@ class LibraryRepository(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val cloudTokens: CloudTokenProvider? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -141,6 +163,7 @@ class LibraryRepository(
     private var recentPersistJob: Job? = null
     private var syncStatePersistJob: Job? = null
     private var initialized = false
+    private var legacyLibraryToken: String? = null
 
     private val _data = MutableStateFlow(AppData())
     val data: StateFlow<AppData> = _data.asStateFlow()
@@ -170,7 +193,13 @@ class LibraryRepository(
         initialized = true
         scope.launch(io) {
             val rawLoaded = readLibraryFile()
-            val deduped = dedupeLibrary(rawLoaded)
+            val normalizedSettings = rawLoaded.settings.normalized()
+            val sanitized = if (normalizedSettings != rawLoaded.settings) {
+                rawLoaded.copy(settings = normalizedSettings)
+            } else {
+                rawLoaded
+            }
+            val deduped = dedupeLibrary(sanitized)
             var changed = deduped !== rawLoaded
             val loaded = migrateCloudState(deduped)
             if (loaded !== deduped) changed = true
@@ -181,15 +210,23 @@ class LibraryRepository(
             // and per-track play recording never rewrite the whole library. Existing libraries
             // without sidecars keep the values loaded from library.json.
             val syncState = applySyncStateFile(withPrunedFiles)
-            if (syncState.migratedLegacyPending) changed = true
+            // Move any legacy plaintext cloud token out of library.json / sync_state.json into the
+            // secure store, then rewrite the files without a token field.
+            val legacyToken = syncState.legacyToken ?: legacyLibraryToken
+            val legacyTokenMigrated = !legacyToken.isNullOrBlank()
+            if (legacyTokenMigrated) cloudTokens?.migrateLegacyManualToken(legacyToken.orEmpty())
+            if (syncState.migratedLegacyPending || legacyTokenMigrated) changed = true
             val withSyncState = migrateCloudState(syncState.data)
             if (withSyncState !== syncState.data) changed = true
             val withRecent = applyRecentPlaysFile(withSyncState)
             // One-time canonical album identity migration (old libraries mixed Spotify/local ids).
             val migrated = AlbumIdentityMigration.migrate(withRecent)
             if (migrated !== withRecent) changed = true
-            _data.value = migrated
-            Diagnostics.setEnabled(migrated.settings.debugLoggingEnabled)
+            _data.value = applyEffectiveCloudToken(migrated)
+            cloudTokens?.onTokenChanged = { token ->
+                updateCloudState { it.copy(token = token) }
+            }
+            Diagnostics.setEnabled(_data.value.settings.debugLoggingEnabled)
             if (!_data.value.seeded) {
                 seedStarterLibrary()
                 changed = true
@@ -209,9 +246,12 @@ class LibraryRepository(
 
     private fun readLibraryFile(): AppData {
         ensureDirs()
+        legacyLibraryToken = null
         if (!libraryFile.exists()) return AppData()
         return runCatching {
-            json.decodeFromString<AppData>(libraryFile.readText())
+            val text = libraryFile.readText()
+            legacyLibraryToken = extractLegacyCloudToken(text)
+            json.decodeFromString<AppData>(text)
         }.getOrElse { error ->
             Log.w(TAG, "Could not read library.json; keeping a backup and starting fresh", error)
             runCatching { libraryFile.copyTo(File(libraryDir, "library.corrupt.${clock()}.json"), overwrite = true) }
@@ -294,7 +334,11 @@ class LibraryRepository(
     private suspend fun seedStarterLibrary() {
         try {
             val sampleBytes = context.assets.open("sample_library.json").use { it.readBytes() }
-            val parsed = ImportParser.parse("sample_library.json", sampleBytes)
+            val parsed = ImportParser.parse(
+                "sample_library.json",
+                sampleBytes,
+                strings = stringsFor(_data.value.settings.language),
+            )
             applyImportLocked(parsed, source = SourceKind.SAMPLE, copyAssets = true, seed = true)
         } catch (error: Exception) {
             Log.e(TAG, "Starter library failed to import", error)
@@ -304,7 +348,11 @@ class LibraryRepository(
                 context.assets.open("spotify_local.json").use { it.readBytes() }
             }.onSuccess { bytes ->
                 runCatching {
-                    val parsed = ImportParser.parse("spotify_local.json", bytes)
+                    val parsed = ImportParser.parse(
+                        "spotify_local.json",
+                        bytes,
+                        strings = stringsFor(_data.value.settings.language),
+                    )
                     applyImportLocked(parsed, source = SourceKind.SPOTIFY, copyAssets = false, seed = false)
                     Log.i(TAG, "Seeded dev Spotify fixture: ${parsed.playlists.size} playlists")
                 }.onFailure { Log.w(TAG, "Dev fixture not imported: ${it.message}") }
@@ -355,21 +403,34 @@ class LibraryRepository(
     private data class SyncStateLoad(
         val data: AppData,
         val migratedLegacyPending: Boolean,
+        val legacyToken: String? = null,
     )
 
     private fun applySyncStateFile(data: AppData): SyncStateLoad {
         if (!syncStateFile.exists()) return SyncStateLoad(data, false)
         val text = runCatching { syncStateFile.readText() }.getOrNull() ?: return SyncStateLoad(data, false)
-        val saved = decodeSyncStateJson(json, text) ?: return SyncStateLoad(data, false)
+        val legacyToken = extractLegacyCloudToken(text)
+        val saved = decodeSyncStateJson(json, text) ?: return SyncStateLoad(data, false, legacyToken)
         return SyncStateLoad(
             data = applyDecodedSyncState(data, saved),
             migratedLegacyPending = saved.cloud.pendingCloudTrackIds.isNotEmpty(),
+            legacyToken = legacyToken,
         )
     }
 
     private fun migrateCloudState(data: AppData): AppData {
         val migrated = data.cloud.migrated()
         return if (migrated == data.cloud) data else data.copy(cloud = migrated)
+    }
+
+    /** Mirrors the secure-store effective token into the in-memory (non-serialized) cloud state. */
+    private fun applyEffectiveCloudToken(data: AppData): AppData {
+        val tokens = cloudTokens ?: return data
+        val effective = tokens.effectiveToken.value
+        val defaultBase = AccountDefaults.DEFAULT_BASE_URL
+        val effectiveBase = data.cloud.baseUrl.ifBlank { defaultBase }
+        if (data.cloud.token == effective && data.cloud.baseUrl == effectiveBase) return data
+        return data.copy(cloud = data.cloud.copy(token = effective, baseUrl = effectiveBase))
     }
 
     private fun applyRecentPlaysFile(data: AppData): AppData {
@@ -567,10 +628,12 @@ class LibraryRepository(
     // ---------------------------------------------------------------------------------------------
 
     suspend fun importDocument(uri: Uri): ImportSummary = withContext(io) {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readLimited(ImportParser.MAX_IMPORT_BYTES + 1) }
-            ?: throw ImportException("Couldn't open the selected file.")
+        val strings = stringsFor(_data.value.settings.language)
+        val bytes = context.contentResolver.openInputStream(uri)?.use {
+            it.readLimited(ImportParser.MAX_IMPORT_BYTES + 1, strings)
+        } ?: throw ImportException(strings["data.import.open_failed"])
         val name = queryDisplayName(uri) ?: "backup.json"
-        val parsed = ImportParser.parse(name, bytes)
+        val parsed = ImportParser.parse(name, bytes, strings = strings)
         val source = when {
             parsed.tracks.any { it.source == SourceKind.SPOTIFY } -> SourceKind.SPOTIFY
             else -> SourceKind.IMPORT
@@ -580,20 +643,23 @@ class LibraryRepository(
 
     suspend fun importDocuments(uris: List<Uri>): ImportSummary = withContext(io) {
         if (uris.isEmpty()) return@withContext ImportSummary()
+        val strings = stringsFor(_data.value.settings.language)
         val parts = ArrayList<ParsedImport>()
         for (uri in uris) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readLimited(ImportParser.MAX_IMPORT_BYTES + 1) }
-                ?: throw ImportException("Couldn't open one of the selected files.")
+            val bytes = context.contentResolver.openInputStream(uri)?.use {
+                it.readLimited(ImportParser.MAX_IMPORT_BYTES + 1, strings)
+            } ?: throw ImportException(strings["data.import.open_one_failed"])
             val name = queryDisplayName(uri) ?: "backup.json"
-            parts += ImportParser.parse(name, bytes)
+            parts += ImportParser.parse(name, bytes, strings = strings)
         }
-        val merged = ImportParser.merge(parts)
+        val merged = ImportParser.merge(parts, strings)
         val source = if (merged.tracks.any { it.source == SourceKind.SPOTIFY }) SourceKind.SPOTIFY else SourceKind.IMPORT
         applyImport(merged, source)
     }
 
     suspend fun importTextForTests(text: String, source: String = SourceKind.IMPORT): ImportSummary {
-        val parsed = ImportParser.parse("test.json", text.toByteArray())
+        val strings = stringsFor(_data.value.settings.language)
+        val parsed = ImportParser.parse("test.json", text.toByteArray(), strings = strings)
         return applyImport(parsed, source)
     }
 
@@ -1514,7 +1580,9 @@ class LibraryRepository(
 
     fun updateSettings(transform: (Settings) -> Settings) {
         mutate { data ->
-            val nextSettings = transform(data.settings)
+            // Apply the transform to the latest snapshot and normalize language codes so a partial
+            // update (for example toggling Wi-Fi downloads) never drops the language or other fields.
+            val nextSettings = data.settings.patched(transform)
             if (nextSettings.debugLoggingEnabled != data.settings.debugLoggingEnabled) {
                 Diagnostics.setEnabled(nextSettings.debugLoggingEnabled)
             }
@@ -1554,7 +1622,12 @@ class LibraryRepository(
         // library when tracks actually change.
         mutate(persist = persist) { data ->
             val updated = transform(data.cloud.migrated()).migrated()
-            if (updated == data.cloud) data else data.copy(cloud = updated)
+            val synced = if (cloudTokens != null) {
+                updated.copy(token = cloudTokens.effectiveToken.value)
+            } else {
+                updated
+            }
+            if (synced == data.cloud) data else data.copy(cloud = synced)
         }
     }
 
@@ -1576,7 +1649,12 @@ class LibraryRepository(
             report = merged.report
             val playlistChanged = merged.appData.playlists !== current.playlists
             val baseCloud = merged.appData.cloud.migrated()
-            val nextCloud = (transformCloud?.invoke(baseCloud) ?: baseCloud).migrated()
+            val transformedCloud = (transformCloud?.invoke(baseCloud) ?: baseCloud).migrated()
+            val nextCloud = if (cloudTokens != null) {
+                transformedCloud.copy(token = cloudTokens.effectiveToken.value)
+            } else {
+                transformedCloud
+            }
             val cloudChanged = nextCloud != merged.appData.cloud
             changed = merged.report.hasChanges || playlistChanged || cloudChanged
             when {
@@ -2094,7 +2172,7 @@ class LibraryRepository(
         }
     }.getOrNull()
 
-    private fun InputStream.readLimited(limit: Int): ByteArray {
+    private fun InputStream.readLimited(limit: Int, strings: AppStrings): ByteArray {
         val buffer = java.io.ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         var total = 0
@@ -2102,9 +2180,7 @@ class LibraryRepository(
             val read = read(chunk)
             if (read < 0) break
             total += read
-            if (total > limit) throw ImportException(
-                "That backup is too large to import directly. Use tools/spotify_to_muify.py to create a compact file first.",
-            )
+            if (total > limit) throw ImportException(strings["data.import.backup_too_large"])
             buffer.write(chunk, 0, read)
         }
         return buffer.toByteArray()

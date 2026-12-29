@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.MuifyIds
 import com.muify.app.model.SourceKind
 import com.muify.app.model.Track
@@ -64,6 +65,8 @@ import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifySpacing
 import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.formatTrackCount
+import com.muify.app.ui.util.playlistDisplayDescription
+import com.muify.app.ui.util.playlistDisplayName
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -103,6 +106,7 @@ fun PlaylistScreen(
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
     val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
+    val s = LocalStrings.current
 
     val playlist = remember(library.playlists, playlistId) {
         when (playlistId) {
@@ -121,21 +125,28 @@ fun PlaylistScreen(
     }
 
     val isLiked = playlist.isLiked || playlist.id == MuifyIds.LIKED_PLAYLIST
-    val title = if (isLiked) "Liked Songs" else playlist.name
-    val contextName = if (isLiked) "Liked Songs" else playlist.name
+    val likedTitle = s["playlist.liked_songs"]
+    val displayPlaylistName = playlistDisplayName(playlist, s)
+    val title = if (isLiked) likedTitle else displayPlaylistName
+    val contextName = if (isLiked) likedTitle else displayPlaylistName
     val contextId = if (isLiked) "liked" else "playlist:${playlist.id}"
     val rowPlaylistId = if (isLiked) MuifyIds.LIKED_PLAYLIST else playlist.id
+    val ownerLabel = if (playlist.owner.isBlank() || playlist.owner.equals("You", ignoreCase = true)) {
+        s["common.you"]
+    } else {
+        playlist.owner
+    }
 
     val totalTrackCount = playlist.trackIds.size
     var loadedCount by rememberSaveable(playlistId) { mutableIntStateOf(0) }
     val loadedThrough = minOf(loadedCount, totalTrackCount)
     var loadingPage by remember(playlistId) { mutableStateOf(false) }
-    var pageError by remember(playlistId) { mutableStateOf<String?>(null) }
+    var pageError by remember(playlistId) { mutableStateOf(false) }
     var pendingOffset by remember(playlistId) { mutableStateOf<Int?>(null) }
     var lastPageEmpty by remember(playlistId) { mutableStateOf(false) }
 
     fun requestPage(offset: Int) {
-        if (loadingPage || pageError != null || pendingOffset != null) return
+        if (loadingPage || pageError || pendingOffset != null) return
         if (offset < 0 || offset >= totalTrackCount) return
         pendingOffset = offset
     }
@@ -143,7 +154,7 @@ fun PlaylistScreen(
     LaunchedEffect(playlistId, pendingOffset) {
         val offset = pendingOffset ?: return@LaunchedEffect
         loadingPage = true
-        pageError = null
+        pageError = false
         val page = try {
             vm.loadPlaylistPage(playlistId, offset, PLAYLIST_PAGE_SIZE)
         } catch (cancelled: CancellationException) {
@@ -156,7 +167,7 @@ fun PlaylistScreen(
                 loadedCount = maxOf(loadedCount, page.nextOffset)
                 lastPageEmpty = page.tracks.isEmpty()
             } else {
-                pageError = "Couldn't load more tracks. Check your connection and try again."
+                pageError = true
             }
             loadingPage = false
             pendingOffset = null
@@ -180,8 +191,8 @@ fun PlaylistScreen(
     }
     val allTrackCount = playlistSummary.first
     val totalDurationMs = playlistSummary.second
-    val statsText = remember(allTrackCount, totalDurationMs) {
-        detailTrackStatsLabel(allTrackCount, totalDurationMs)
+    val statsText = remember(allTrackCount, totalDurationMs, s) {
+        detailTrackStatsLabel(allTrackCount, totalDurationMs, s)
     }
     // Only the pages loaded so far are materialized into Rows; the rest of a 10k+ playlist is
     // never resolved, hashed or laid out until scrolled into view.
@@ -290,7 +301,7 @@ fun PlaylistScreen(
         // footer offer an explicit "Load more"; otherwise a missing-heavy playlist could
         // chain through every remaining page in one go.
         val stalledOnEmptyPage = lastPageEmpty && loadedThrough > 0 && !hasVisibleRows
-        if (shouldLoadMore && !loadingPage && pageError == null && !stalledOnEmptyPage &&
+        if (shouldLoadMore && !loadingPage && !pageError && !stalledOnEmptyPage &&
             loadedThrough < totalTrackCount
         ) {
             requestPage(loadedThrough)
@@ -321,25 +332,29 @@ fun PlaylistScreen(
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    DetailOverline("PLAYLIST")
+                    DetailOverline(s["playlist.overline"])
                     Spacer(Modifier.height(4.dp))
                     DetailTitle(title)
                     if (isLiked) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Songs you've liked. ${formatTrackCount(allTrackCount)}.",
+                            text = s.format(
+                                "playlist.liked_summary",
+                                formatTrackCount(allTrackCount, s),
+                            ),
                             style = MuifyType.BodySmall,
                             color = MuifyColors.TextSecondary,
                         )
                         Spacer(Modifier.height(8.dp))
-                        DetailByline(owner = "You")
+                        DetailByline(owner = s["common.you"])
                     } else {
-                        if (playlist.description.isNotBlank()) {
+                        val displayDescription = if (isLiked) "" else playlistDisplayDescription(playlist, s)
+                        if (displayDescription.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
-                            DetailExpandableDescription(text = playlist.description)
+                            DetailExpandableDescription(text = displayDescription)
                         }
                         Spacer(Modifier.height(8.dp))
-                        DetailByline(owner = playlist.owner)
+                        DetailByline(owner = ownerLabel)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = statsText,
@@ -459,7 +474,7 @@ fun PlaylistScreen(
                                             customActions = buildList {
                                                 if (rowIndex > 0) {
                                                     add(
-                                                        CustomAccessibilityAction("Move up") {
+                                                        CustomAccessibilityAction(s["playlist.move_up"]) {
                                                             val from = latestTrackIds.indexOf(track.id)
                                                             if (from > 0) {
                                                                 vm.movePlaylistTrack(playlistId, from, from - 1)
@@ -472,7 +487,7 @@ fun PlaylistScreen(
                                                 }
                                                 if (rowIndex in 0 until playlist.trackIds.lastIndex) {
                                                     add(
-                                                        CustomAccessibilityAction("Move down") {
+                                                        CustomAccessibilityAction(s["playlist.move_down"]) {
                                                             val from = latestTrackIds.indexOf(track.id)
                                                             if (from >= 0 && from < latestTrackIds.lastIndex) {
                                                                 vm.movePlaylistTrack(playlistId, from, from + 1)
@@ -537,7 +552,7 @@ fun PlaylistScreen(
                     )
                     }
                 }
-                val showPagingFooter = loadedThrough < totalTrackCount || loadingPage || pageError != null
+                val showPagingFooter = loadedThrough < totalTrackCount || loadingPage || pageError
                 if (showPagingFooter) {
                     item(key = "paging-footer") {
                         PlaylistPagingFooter(
@@ -546,7 +561,7 @@ fun PlaylistScreen(
                             emptySoFar = visibleRows.isEmpty(),
                             canLoadMore = loadedThrough < totalTrackCount,
                             onRetry = {
-                                pageError = null
+                                pageError = false
                                 requestPage(loadedThrough)
                             },
                             onLoadMore = { requestPage(loadedThrough) },
@@ -577,7 +592,7 @@ fun PlaylistScreen(
                 }
             },
             onMore = onMore,
-            moreContentDescription = "Playlist options",
+            moreContentDescription = s["playlist.options"],
             modifier = Modifier.align(Alignment.TopStart),
         )
     }
@@ -595,20 +610,21 @@ private fun PlaylistEmptyBlock(
     onOpenSearch: () -> Unit,
     onAddMusic: () -> Unit,
 ) {
+    val s = LocalStrings.current
     if (isLiked) {
         DetailPlaylistEmptyBlock(
-            title = "Songs you like will appear here",
-            helper = "Save songs by tapping the heart icon.",
-            primaryLabel = "Search",
+            title = s["playlist.liked_empty_title"],
+            helper = s["playlist.liked_empty_helper"],
+            primaryLabel = s["common.search"],
             onPrimary = onOpenSearch,
         )
     } else {
         DetailPlaylistEmptyBlock(
-            title = "Let's find something for your playlist",
-            helper = "Search for songs or add music from your device.",
-            primaryLabel = "Search",
+            title = s["playlist.empty_title"],
+            helper = s["playlist.empty_helper"],
+            primaryLabel = s["common.search"],
             onPrimary = onOpenSearch,
-            secondaryLabel = "Import music",
+            secondaryLabel = s["playlist.import_music"],
             onSecondary = onAddMusic,
         )
     }
@@ -621,13 +637,14 @@ private fun PlaylistEmptyBlock(
 @Composable
 private fun PlaylistPagingFooter(
     loading: Boolean,
-    error: String?,
+    error: Boolean,
     emptySoFar: Boolean,
     canLoadMore: Boolean,
     stalledOnEmptyPage: Boolean,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -646,36 +663,36 @@ private fun PlaylistPagingFooter(
                 )
                 if (emptySoFar) {
                     Text(
-                        text = "Loading tracks…",
+                        text = s["playlist.loading_tracks"],
                         style = MuifyType.BodySmall,
                         color = MuifyColors.TextSecondary,
                     )
                 }
             }
-            error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            error -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = error,
+                    text = s["playlist.load_more_error"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(10.dp))
                 MuifyPillButton(
-                    text = "Retry",
+                    text = s["common.retry"],
                     onClick = onRetry,
                     filled = true,
                 )
             }
             stalledOnEmptyPage -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "No tracks found on the last page.",
+                    text = s["playlist.last_page_empty"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(10.dp))
                 MuifyPillButton(
-                    text = "Load more",
+                    text = s["playlist.load_more"],
                     onClick = onLoadMore,
                     filled = true,
                 )
@@ -691,7 +708,7 @@ private fun PlaylistPagingFooter(
                 )
                 if (emptySoFar) {
                     Text(
-                        text = "Loading tracks…",
+                        text = s["playlist.loading_tracks"],
                         style = MuifyType.BodySmall,
                         color = MuifyColors.TextSecondary,
                     )
@@ -713,11 +730,12 @@ private fun SortModeButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val s = LocalStrings.current
     MuifyPillButton(
-        text = if (sorting) "Done" else "Sort",
+        text = if (sorting) s["common.done"] else s["playlist.sort"],
         onClick = onToggle,
         modifier = modifier.semantics {
-            stateDescription = if (sorting) "Sort mode on" else "Sort mode off"
+            stateDescription = if (sorting) s["playlist.sort_mode_on"] else s["playlist.sort_mode_off"]
         },
         filled = sorting,
         leadingIcon = if (sorting) Icons.Rounded.Check else Icons.Rounded.SwapVert,

@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
@@ -258,6 +259,9 @@ class CloudArchiveManagerQueueTest {
         var requestTrackId: String? = null
         var requestArtistId: String? = null
         var requestAlbumId: String? = null
+        var requestQueued: Int? = null
+        var requestAlreadyAvailable: Int = 0
+        var requestAudioAvailable: Boolean = false
         val requestTrackIdByTitle = HashMap<String, String>()
         var failAudio = false
         // When > 0, stream the audio endpoint as many small chunks so onProgress fires per chunk.
@@ -304,11 +308,13 @@ class CloudArchiveManagerQueueTest {
                         val result = CloudDownloadRequestResultDto(
                             requestId = "req-1",
                             kind = dto.kind,
-                            queued = if (trackIds.isEmpty()) 0 else 1,
+                            queued = requestQueued ?: if (trackIds.isEmpty()) 0 else 1,
+                            alreadyAvailable = requestAlreadyAvailable,
                             trackIds = trackIds,
                             artistId = requestArtistId,
                             albumId = requestAlbumId,
                             trackId = trackId,
+                            audioAvailable = requestAudioAvailable,
                         )
                         response(
                             request,
@@ -1544,5 +1550,68 @@ class CloudArchiveManagerQueueTest {
         assertEquals(listOf("loc-1"), repo.data.value.cloud.pendingOfflineDownloadIds)
         assertEquals(CloudOfflinePhase.QUEUED, manager.offlineDownloadStates.value["loc-1"]?.phase)
         manager.setAppForeground(false)
+    }
+
+    @Test
+    fun `requestStreamingQueue marks already-archived audio available immediately`() = runTest {
+        val server = FakeCloudServer()
+        server.requestTrackIds = listOf("tr-1")
+        server.requestQueued = 0
+        server.requestAlreadyAvailable = 1
+        server.requestAudioAvailable = true
+        val track = cloudTrack(cloudAudioAvailable = false, cloudAudioStatus = "")
+            .copy(isrc = "QZ4JJ1653119", durationMs = 330_000L)
+        val repo = FakeCloudRepository(AppData(tracks = listOf(track), cloud = cloudState()), tempFolder.root)
+        val manager = newManager(repo, server, RecordingImporter())
+        runCurrent()
+
+        manager.setAppForeground(true)
+        assertTrue(manager.requestStreamingQueue(track))
+        runCurrent()
+
+        val updated = repo.data.value.tracks.single()
+        assertTrue(updated.cloudAudioAvailable)
+        assertEquals("available", updated.cloudAudioStatus)
+        assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue("no status poll needed for archived audio", server.statusRequests.isEmpty())
+        val body = json.decodeFromString(CloudDownloadRequestDto.serializer(), server.requests.single().body)
+        assertEquals("QZ4JJ1653119", body.isrc)
+        assertEquals(330_000L, body.durationMs)
+    }
+
+    @Test
+    fun `requestOfflineDownload downloads an unlinked track immediately when audio is archived`() = runTest {
+        val server = FakeCloudServer()
+        server.requestTrackIdByTitle["Shoot First"] = "tr-shoot"
+        server.requestArtistId = "ar-cloud-pineapple"
+        server.requestAlbumId = "al-cloud-tightly"
+        server.requestTrackIds = listOf("tr-shoot")
+        server.requestQueued = 0
+        server.requestAlreadyAvailable = 1
+        server.requestAudioAvailable = true
+        val track = catalogTrack()
+        val repo = FakeCloudRepository(AppData(tracks = listOf(track), cloud = cloudState()), tempFolder.root)
+        val importer = RecordingImporter()
+        val manager = newManager(repo, server, importer)
+        runCurrent()
+
+        manager.setAppForeground(true)
+        assertTrue(manager.requestOfflineDownload(kind = "track", tracks = listOf(track)))
+        runCurrent()
+        advanceUntilIdle()
+
+        val linked = repo.data.value.tracks.single()
+        assertEquals("tr-shoot", linked.cloudTrackId)
+        assertEquals("available", linked.cloudAudioStatus)
+        assertTrue(linked.cloudAudioAvailable)
+        assertTrue(repo.data.value.cloud.pendingStatusTrackIds.isEmpty())
+        assertTrue("archived audio must not wait for status polling", server.statusRequests.isEmpty())
+        assertTrue(importer.importedAttachIds.contains("loc-cat"))
+        val body = json.decodeFromString(
+            CloudDownloadRequestDto.serializer(),
+            server.requests.first { it.path == "/v1/requests" }.body,
+        )
+        assertEquals(200_000L, body.durationMs)
+        assertEquals(listOf("The Pineapple Thief"), body.artists)
     }
 }

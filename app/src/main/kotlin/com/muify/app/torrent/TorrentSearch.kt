@@ -1,5 +1,8 @@
 package com.muify.app.torrent
 
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,6 +25,16 @@ enum class TorrentQuality(val label: String, val rank: Int) {
     MP3("MP3", 2),
     OTHER("Other", 1),
     UNKNOWN("Unknown", 0),
+}
+
+/** Localized display label for a quality tier; [TorrentQuality.label] stays English for data/tests. */
+fun TorrentQuality.localizedLabel(strings: AppStrings): String = when (this) {
+    TorrentQuality.HI_RES -> strings["torrent_manager.quality.hi_res"]
+    TorrentQuality.LOSSLESS -> strings["torrent_manager.quality.lossless"]
+    TorrentQuality.HIGH -> strings["torrent_manager.quality.high"]
+    TorrentQuality.MP3 -> strings["torrent_manager.quality.mp3"]
+    TorrentQuality.OTHER -> strings["torrent_manager.quality.other"]
+    TorrentQuality.UNKNOWN -> strings["torrent_manager.quality.unknown"]
 }
 
 data class TorrentSearchHit(
@@ -132,7 +145,10 @@ class TorrentSearchAggregator(
     private val client: OkHttpClient,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
+
     val providers: List<TorrentSearchProviderInfo> = listOf(
         TorrentsCsvProvider.INFO,
         Bt4gProvider.INFO,
@@ -152,7 +168,7 @@ class TorrentSearchAggregator(
     suspend fun search(rawQuery: String, limit: Int = 40): TorrentSearchResult = withContext(io) {
         val query = rawQuery.trim().replace(Regex("\\s+"), " ")
         if (query.isBlank()) return@withContext TorrentSearchResult(emptyList(), emptyList())
-        val cacheKey = query.lowercase()
+        val cacheKey = "${strings.language}:${query.lowercase()}"
         cache[cacheKey]?.let { entry ->
             if (now() - entry.at < CACHE_TTL_MS) return@withContext entry.result
         }
@@ -168,22 +184,22 @@ class TorrentSearchAggregator(
                 for (target in queries) {
                     add(async {
                         runCatching { searchTorrentsCsv(target) }
-                            .onFailure { errors += "Torrents-CSV: ${friendlyError(it)}" }
+                            .onFailure { errors += providerError("Torrents-CSV", it) }
                             .getOrDefault(emptyList())
                     })
                     add(async {
                         runCatching { searchBt4g(target) }
-                            .onFailure { errors += "BT4G: ${friendlyError(it)}" }
+                            .onFailure { errors += providerError("BT4G", it) }
                             .getOrDefault(emptyList())
                     })
                     add(async {
                         runCatching { searchKnaben(target) }
-                            .onFailure { errors += "Knaben: ${friendlyError(it)}" }
+                            .onFailure { errors += providerError("Knaben", it) }
                             .getOrDefault(emptyList())
                     })
                     add(async {
                         runCatching { searchPirateBay(target) }
-                            .onFailure { errors += "The Pirate Bay: ${friendlyError(it)}" }
+                            .onFailure { errors += providerError("The Pirate Bay", it) }
                             .getOrDefault(emptyList())
                     })
                 }
@@ -196,14 +212,20 @@ class TorrentSearchAggregator(
         result
     }
 
+    private fun providerError(providerName: String, error: Throwable): String =
+        strings.format("torrent_manager.search.provider_error", providerName, friendlyError(error))
+
     private fun friendlyError(error: Throwable): String {
         val message = error.message.orEmpty()
         return when {
             message.contains("HTTP", ignoreCase = true) -> message
-            message.contains("timeout", ignoreCase = true) -> "timed out"
-            message.contains("resolve", ignoreCase = true) || message.contains("Failed to connect", ignoreCase = true) -> "no connection"
+            message.contains("timeout", ignoreCase = true) -> strings["torrent_manager.search.timed_out"]
+            message.contains("empty response", ignoreCase = true) -> strings["torrent_manager.search.empty_response"]
+            message.contains("response too large", ignoreCase = true) -> strings["torrent_manager.search.too_large"]
+            message.contains("resolve", ignoreCase = true) || message.contains("Failed to connect", ignoreCase = true) ->
+                strings["torrent_manager.search.no_connection"]
             message.isNotBlank() -> message.take(100)
-            else -> "unavailable"
+            else -> strings["torrent_manager.search.unavailable"]
         }
     }
 

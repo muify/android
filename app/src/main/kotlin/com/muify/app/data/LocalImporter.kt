@@ -7,6 +7,9 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.SourceKind
 import com.muify.app.model.Track
 import com.muify.app.model.stableId
@@ -68,12 +71,15 @@ data class LocalImportSource(
 class LocalFileImporter(
     private val context: Context,
     private val repository: LibraryRepository,
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
+
     suspend fun importUris(uris: List<Uri>): LocalImportResult = withContext(Dispatchers.IO) {
         val imported = ArrayList<LocalImport>()
         val failed = ArrayList<String>()
         for (uri in uris) {
-            val displayName = displayName(uri) ?: "audio file"
+            val displayName = displayName(uri) ?: strings["data.local_import.audio_file"]
             try {
                 val local = importUriOne(uri, displayName)
                 if (local == null) failed += displayName else imported += local
@@ -129,12 +135,18 @@ class LocalFileImporter(
                     }
                     if (meta.strictAttach) {
                         deleteStoredAudio(local)
-                        val reason = if (durationMismatch) "duration mismatch" else "target track missing"
+                        val reason = if (durationMismatch) {
+                            strings["data.local_import.fail.duration_mismatch"]
+                        } else {
+                            strings["data.local_import.fail.target_missing"]
+                        }
                         return@withContext LocalImportResult(failedFiles = failed + reason)
                     }
                 } else if (meta.strictAttach) {
                     imported.forEach { deleteStoredAudio(it) }
-                    return@withContext LocalImportResult(failedFiles = failed + "expected exactly one audio file")
+                    return@withContext LocalImportResult(
+                        failedFiles = failed + strings["data.local_import.fail.single_file"],
+                    )
                 }
             }
             val tracks = repository.addImportedLocalTracks(imported, playlistId = meta.playlistId)

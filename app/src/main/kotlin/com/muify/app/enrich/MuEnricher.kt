@@ -3,6 +3,9 @@ package com.muify.app.enrich
 import android.content.Context
 import android.util.Log
 import com.muify.app.data.LibraryRepository
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.Album
 import com.muify.app.model.AlbumProfile
 import com.muify.app.model.ArtistProfile
@@ -67,7 +70,10 @@ class MuEnricher(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
+
     private val _progress = MutableStateFlow(EnrichmentProgress())
     val progress: StateFlow<EnrichmentProgress> = _progress.asStateFlow()
 
@@ -126,15 +132,17 @@ class MuEnricher(
                 try {
                     execute(request)
                 } catch (cancelled: CancellationException) {
-                    _progress.update { it.copy(running = false, phase = "Cancelled") }
+                    _progress.update { it.copy(running = false, phase = strings["enrich.phase.cancelled"]) }
                     throw cancelled
                 } catch (error: Throwable) {
                     Log.e(TAG, "Enrichment failed", error)
                     _progress.update {
                         it.copy(
                             running = false,
-                            phase = "Failed",
-                            summary = EnrichmentSummary(failures = listOf(error.message ?: "Enrichment failed.")),
+                            phase = strings["enrich.phase.failed"],
+                            summary = EnrichmentSummary(
+                                failures = listOf(error.message ?: strings["enrich.error.failed"]),
+                            ),
                         )
                     }
                 } finally {
@@ -153,7 +161,7 @@ class MuEnricher(
         val data = repository.data.value
         val state = RunState()
         val batch = state.batch
-        _progress.value = EnrichmentProgress(running = true, phase = "Planning enrichment")
+        _progress.value = EnrichmentProgress(running = true, phase = strings["enrich.phase.planning"])
 
         when (request) {
             is Request.Tracks -> {
@@ -223,7 +231,7 @@ class MuEnricher(
             }
         }
 
-        setProgress(phase = "Saving enrichment", state = state)
+        setProgress(phase = strings["enrich.phase.saving"], state = state)
         val applied = if (batch.isEmpty) {
             null
         } else {
@@ -248,11 +256,11 @@ class MuEnricher(
             imagesCached = batch.imagesCached,
             failures = batch.failures.distinct().take(12),
             elapsedMs = (now() - startedAt).coerceAtLeast(0L),
-            note = if (state.total == 0) "Everything requested is already enriched." else "",
+            note = if (state.total == 0) strings["enrich.note.already_enriched"] else "",
         )
         _progress.value = EnrichmentProgress(
             running = false,
-            phase = "Done",
+            phase = strings["enrich.phase.done"],
             processed = state.total,
             total = state.total,
             summary = summary,
@@ -266,7 +274,7 @@ class MuEnricher(
 
     private suspend fun enrichTrackList(tracks: List<Track>, force: Boolean, state: RunState) {
         for (track in tracks) {
-            setProgress(phase = "Enriching tracks", currentLabel = track.title, state = state)
+            setProgress(phase = strings["enrich.phase.tracks"], currentLabel = track.title, state = state)
             val query = TrackQuery(
                 trackId = track.id,
                 title = track.title,
@@ -293,7 +301,7 @@ class MuEnricher(
                 val stored = merged.copy(trackId = track.id, enrichedAt = now())
                 state.batch.tracks[track.id] = mergeTrackEnrichment(state.batch.tracks[track.id], stored)
             } else {
-                state.batch.failures += "Track: ${track.artistLine} — ${track.title}"
+                state.batch.failures += strings.format("enrich.failure.track", track.artistLine, track.title)
             }
             state.processed++
         }
@@ -332,7 +340,7 @@ class MuEnricher(
         state: RunState,
     ) {
         for (album in albums) {
-            setProgress(phase = "Enriching albums", currentLabel = album.title, state = state)
+            setProgress(phase = strings["enrich.phase.albums"], currentLabel = album.title, state = state)
             val query = AlbumQuery(
                 albumId = album.id,
                 title = album.title,
@@ -367,7 +375,7 @@ class MuEnricher(
                 state.batch.albums[album.id] = mergedIntoBatch
                 state.batch.touchedAlbums += album.id
             } else {
-                state.batch.failures += "Album: ${album.artistLine} — ${album.title}"
+                state.batch.failures += strings.format("enrich.failure.album", album.artistLine, album.title)
             }
             state.processed++
         }
@@ -383,7 +391,7 @@ class MuEnricher(
         val data = repository.data.value
         val knownAlbums = data.albumsForArtist(artistId).map { it.title }.distinct()
         val existing = state.batch.artists[artistId] ?: data.artistProfiles[artistId]
-        setProgress(phase = "Enriching artists", currentLabel = name, state = state)
+        setProgress(phase = strings["enrich.phase.artists"], currentLabel = name, state = state)
         val query = ArtistQuery(
             artistId = artistId,
             name = name,
@@ -420,7 +428,7 @@ class MuEnricher(
             state.batch.artists[artistId] = mergeArtistProfile(existing, profile)
             state.batch.touchedArtists += artistId
         } else {
-            state.batch.failures += "Artist: $name"
+            state.batch.failures += strings.format("enrich.failure.artist", name)
         }
         state.processed++
     }

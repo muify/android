@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Album
 import com.muify.app.search.MuSearch
 import com.muify.app.ui.LocalOverlays
@@ -58,7 +60,6 @@ import com.muify.app.ui.components.SectionHeader
 import com.muify.app.ui.components.rememberArtworkPalette
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
-import com.muify.app.ui.util.formatLongDuration
 import com.muify.app.ui.util.formatTrackCount
 import java.util.Locale
 
@@ -83,6 +84,7 @@ fun AlbumScreen(
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
     val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
+    val s = LocalStrings.current
 
     val album = remember(library.tracks, library.albumProfiles, albumId) {
         library.albums.firstOrNull { it.id == albumId }
@@ -113,17 +115,15 @@ fun AlbumScreen(
     val palette = rememberArtworkPalette(coverUrl = coverUrl, localPath = localPath, seed = album.id)
     val totalDurationMs = remember(tracks) { tracks.sumOf { it.durationMs } }
     val releaseYear = remember(album.year, album.releaseDate) { albumReleaseYear(album) }
-    val metaText = remember(releaseYear, tracks.size, totalDurationMs, album.label) {
+    val metaText = remember(releaseYear, tracks.size, totalDurationMs, album.label, s) {
         buildList {
             releaseYear?.let { add(it.toString()) }
-            add(formatTrackCount(tracks.size))
-            if (totalDurationMs > 0L) add(formatLongDuration(totalDurationMs))
+            add(detailTrackStatsLabel(tracks.size, totalDurationMs, s))
             album.label?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
         }.joinToString(" • ")
     }
-    val overline = remember(album.albumType) {
-        album.albumType?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT) ?: "ALBUM"
-    }
+    val overline = album.albumType?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT)
+        ?: s["album.overline"]
     val metaPills = remember(album.genres, album.tags) {
         albumMetaPills(album.genres, album.tags)
     }
@@ -133,8 +133,8 @@ fun AlbumScreen(
     val labelText = remember(album.label) {
         album.label?.trim()?.takeIf { it.isNotEmpty() }
     }
-    val metadataCaption = remember(album.isEnriched, album.enrichmentSources) {
-        if (album.isEnriched) albumMetadataCaption(album.enrichmentSources) else null
+    val metadataCaption = remember(album.isEnriched, album.enrichmentSources, s) {
+        if (album.isEnriched) albumMetadataCaption(album.enrichmentSources, s) else null
     }
     val moreByArtist = remember(library.tracks, library.albumProfiles, album) {
         val artistId = album.primaryArtistId
@@ -245,7 +245,11 @@ fun AlbumScreen(
                     if (downloadCandidates.isNotEmpty() && !tracklistLoading) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "${downloadCandidates.size} ${if (downloadCandidates.size == 1) "song is" else "songs are"} not on this device yet — download to keep them offline.",
+                            text = s.plural(
+                                downloadCandidates.size,
+                                "album.download_hint.one",
+                                "album.download_hint.many",
+                            ),
                             style = MuifyType.Caption,
                             color = MuifyColors.TextSecondary,
                         )
@@ -269,7 +273,7 @@ fun AlbumScreen(
                             strokeWidth = 2.dp,
                         )
                         Text(
-                            text = "Loading complete tracklist…",
+                            text = s["album.loading_tracklist"],
                             style = MuifyType.Caption,
                             color = MuifyColors.TextSecondary,
                         )
@@ -309,7 +313,7 @@ fun AlbumScreen(
             if (moreByArtist.isNotEmpty()) {
                 item(key = "more-header") {
                     SectionHeader(
-                        title = "More by ${album.artistLine}",
+                        title = s.format("album.more_by", album.artistLine),
                         modifier = Modifier.padding(top = 16.dp),
                     )
                 }
@@ -348,7 +352,7 @@ fun AlbumScreen(
                         if (album.tracklistComplete) {
                             if (releaseYear != null || labelText != null) Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Complete tracklist · ${formatTrackCount(tracks.size)}",
+                                text = s.format("album.complete_tracklist", formatTrackCount(tracks.size, s)),
                                 style = MuifyType.Caption,
                                 color = MuifyColors.TextSecondary,
                             )
@@ -372,7 +376,7 @@ fun AlbumScreen(
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopStart),
             onMore = { vm.refreshAlbum(album.id) },
-            moreContentDescription = "Refresh album metadata",
+            moreContentDescription = s["album.refresh_metadata"],
             moreIcon = Icons.Rounded.Refresh,
         )
     }
@@ -417,6 +421,7 @@ private fun AlbumExpandableDescription(
     text: String,
     modifier: Modifier = Modifier,
 ) {
+    val s = LocalStrings.current
     var expanded by remember(text) { mutableStateOf(false) }
     var overflows by remember(text) { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -447,7 +452,7 @@ private fun AlbumExpandableDescription(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = if (expanded) "…less" else "…more",
+                    text = if (expanded) s["detail.less"] else s["detail.more"],
                     style = MuifyType.BodySmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -470,16 +475,20 @@ private fun albumMetaPills(genres: List<String>, tags: List<String>): List<Strin
         .distinctBy { it.lowercase(Locale.ROOT) }
         .take(8)
 
-private fun albumMetadataCaption(sources: List<String>): String {
-    val names = sources.map(::albumSourceName).filter { it.isNotBlank() }.distinct()
-    return if (names.isEmpty()) "Metadata: enriched" else "Metadata: ${names.joinToString(", ")}"
+private fun albumMetadataCaption(sources: List<String>, strings: AppStrings): String {
+    val names = sources.map { albumSourceName(it, strings) }.filter { it.isNotBlank() }.distinct()
+    return if (names.isEmpty()) {
+        strings["album.metadata_enriched"]
+    } else {
+        strings.format("album.metadata_sources", names.joinToString(", "))
+    }
 }
 
-private fun albumSourceName(raw: String): String {
+private fun albumSourceName(raw: String, strings: AppStrings): String {
     val key = raw.trim().lowercase(Locale.ROOT)
     return when (key) {
         "" -> ""
-        "bundled" -> "bundled profile"
+        "bundled" -> strings["album.source_bundled"]
         "musicbrainz" -> "MusicBrainz"
         "wikipedia" -> "Wikipedia"
         "wikidata" -> "Wikidata"

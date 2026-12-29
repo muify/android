@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 
@@ -285,16 +287,17 @@ fun FeedCard(
                 .background(MuifyColors.OverlayPill),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val strings = LocalStrings.current
             FeedPillButton(
                 icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (isPlaying) "Pause" else "Play",
+                contentDescription = strings[if (isPlaying) "common.pause" else "common.play"],
                 onClick = onPlayPause,
                 iconOffsetX = if (isPlaying) 0.dp else 1.dp,
             )
             if (onMore != null) {
                 FeedPillButton(
                     icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "More options",
+                    contentDescription = strings["common.more_options"],
                     onClick = onMore,
                 )
             }
@@ -311,6 +314,7 @@ private fun FeedPillButton(
     iconOffsetX: Dp = 0.dp,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     Box(
         modifier = Modifier
             .size(width = 44.dp, height = 36.dp)
@@ -327,7 +331,7 @@ private fun FeedPillButton(
             contentDescription = contentDescription,
             tint = MuifyColors.TextPrimary,
             modifier = Modifier
-                .offset(x = iconOffsetX)
+                .offset(x = if (rtl) -iconOffsetX else iconOffsetX)
                 .size(iconSize),
         )
     }

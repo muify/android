@@ -4,7 +4,7 @@ A local-first, offline music player for Android. Muify keeps your library on you
 audio you own or legally download, and never asks for an account. No ads, no streaming service
 integration, no telemetry.
 
-Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.1**.
+Built with Kotlin, Jetpack Compose, and Media3. Version **1.3.0**.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="Home" />
@@ -35,10 +35,12 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.1**.
   own Telegram bot as a private file inbox.
 - **Legal sources** — search and download Creative Commons / public-domain audio from the
   Internet Archive, with licence and attribution kept on each track.
-- **Self-hosted cloud archive (optional)** — connect your own Muify Cloud archive server in
-  **Settings → Music sources** to merge its artists, albums and tracks into this phone and
-  download its available audio before falling back to other sources. The server URL and API token
-  stay in app-private storage, and nothing connects until you enter them.
+- **Cloud archive and account (optional)** — connect a Muify Cloud archive server in
+  **Settings → Music sources** and sign in with email/password or Google (device approval) to
+  merge its artists, albums and tracks into this phone, stream cloud audio or download it before
+  falling back to other sources. Session tokens are stored in Android Keystore-backed private
+  storage; a manual API key stays available under Advanced. Nothing connects until you configure
+  it.
 - **Spotify export import (metadata only)** — convert your own Spotify export locally; no Spotify
   account, credentials or audio are involved.
 - **One-tap smart download** — for a missing track, Muify resolves the best direct, Internet
@@ -50,6 +52,9 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.1**.
   (at most once a day) and shows a small bottom prompt when a new version is available; swipe it
   away to dismiss it for that version (remembered after restarts) or tap **Update** to jump to **Settings → Software updates**, where you can
   download and install the APK. See [docs/UPDATES.md](docs/UPDATES.md).
+- **Languages** — Persian (فارسی) is the default interface with a full RTL layout and the bundled
+  Vazirmatn typeface; switch between فارسی and English in **Settings → Language**. The choice is
+  saved with your other settings and survives updates.
 - **Polished settings** — grouped, clear sections for library, playback/downloads, enrichment,
   updates and about, with a functional update panel and no dead toggles.
 
@@ -101,10 +106,10 @@ data is committed to this repository.
 
 ## Privacy
 
-Muify has no accounts, analytics, ads, telemetry or developer-operated server. Network access is
-used only for features you invoke (Internet Archive, metadata/catalog providers, lyrics, artwork,
-torrents when enabled, your own Telegram bot, your self-hosted cloud archive when configured, and
-GitHub Releases for updates). Read the full [docs/PRIVACY.md](docs/PRIVACY.md).
+Muify needs no account for local playback and has no analytics, ads, telemetry or
+developer-operated server. Network access is used only for features you invoke (Internet Archive,
+metadata/catalog providers, lyrics, artwork, torrents when enabled, your own Telegram bot, the
+cloud archive you configure and sign in to, and GitHub Releases for updates). Read the full [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Project layout
 
@@ -156,7 +161,7 @@ docs/                     architecture, sources, updates, privacy, Spotify impor
   library. Full attribution is in
   [app/src/main/assets/licenses/SAMPLE_MUSIC_LICENSES.md](app/src/main/assets/licenses/SAMPLE_MUSIC_LICENSES.md)
   and in the app under track info.
-- **Font** — Figtree by Erik Kennedy, SIL Open Font License 1.1.
+- **Fonts** — Figtree by Erik Kennedy for English and Vazirmatn by Saber Rastikerdar for Persian, both SIL Open Font License 1.1 (see [docs/Vazirmatn-OFL.txt](docs/Vazirmatn-OFL.txt)).
 - **Libraries** — AndroidX/Jetpack Compose, Media3, OkHttp, Coil, kotlinx.coroutines,
   kotlinx.serialization (Apache 2.0); libtorrent4j 2.1.0-35 (MIT); lyrics via lrclib.net.
 - **License** — MIT (see [LICENSE](LICENSE)).

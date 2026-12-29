@@ -2,6 +2,9 @@ package com.muify.app.download
 
 import com.muify.app.cloud.CloudAudioFetcher
 import com.muify.app.data.LibraryRepository
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.DownloadStatus
 import com.muify.app.model.SourceKind
 import com.muify.app.model.Track
@@ -78,7 +81,9 @@ class SmartDownloadManager(
      * it is tried before the legal Internet Archive / torrent pipeline. Null in tests/offline.
      */
     private val cloudAudio: CloudAudioFetcher? = null,
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
     private val _states = MutableStateFlow<Map<String, SmartDownloadState>>(emptyMap())
     val states: StateFlow<Map<String, SmartDownloadState>> = _states.asStateFlow()
 
@@ -165,7 +170,7 @@ class SmartDownloadManager(
         val track = repository.data.value.track(trackId)
         if (track == null) return
         if (isPlayable(track)) {
-            _messages.tryEmit("Already on this device")
+            _messages.tryEmit(strings["smart.already_on_device"])
             return
         }
         val shouldPump: Boolean
@@ -177,7 +182,7 @@ class SmartDownloadManager(
                 SmartDownloadState(
                     trackId = trackId,
                     phase = if (held) SmartDownloadPhase.PAUSED else SmartDownloadPhase.QUEUED,
-                    message = if (held) SMART_DOWNLOAD_PAUSED_MESSAGE else "Waiting to find best audio…",
+                    message = if (held) strings["smart.paused"] else strings["smart.waiting"],
                 ),
             )
             shouldPump = !held
@@ -251,7 +256,7 @@ class SmartDownloadManager(
                                         SmartDownloadState(
                                             trackId = session.trackId,
                                             phase = SmartDownloadPhase.SEARCHING,
-                                            message = "Finding best audio match…",
+                                            message = strings["smart.finding"],
                                         ),
                                     )
                                 }
@@ -270,7 +275,7 @@ class SmartDownloadManager(
                         SmartDownloadState(
                             trackId = trackId,
                             phase = SmartDownloadPhase.QUEUED,
-                            message = "Waiting to find best audio…",
+                            message = strings["smart.waiting"],
                         ),
                     )
                 }
@@ -409,7 +414,7 @@ class SmartDownloadManager(
                 SmartDownloadState(
                     trackId = trackId,
                     phase = SmartDownloadPhase.SEARCHING,
-                    message = "Finding best audio match…",
+                    message = strings["smart.finding"],
                 ),
             )
         }
@@ -454,7 +459,7 @@ class SmartDownloadManager(
                         SmartDownloadState(
                             trackId = trackId,
                             phase = SmartDownloadPhase.SEARCHING,
-                            message = "Finding best audio match…",
+                            message = strings["smart.finding"],
                         ),
                     )
                 }
@@ -464,8 +469,9 @@ class SmartDownloadManager(
             finishSession(trackId, session)
             throw cancelled
         } catch (error: Throwable) {
-            val title = repository.data.value.track(trackId)?.title ?: "this track"
-            val message = "Couldn't find audio for “$title”: ${error.message?.takeIf { it.isNotBlank() } ?: "sources unavailable"}. Use ⋮ to choose a source manually."
+            val title = repository.data.value.track(trackId)?.title ?: strings["smart.this_track"]
+            val reason = error.message?.takeIf { it.isNotBlank() } ?: strings["smart.sources_unavailable"]
+            val message = strings.format("smart.failed_for_track", title, reason)
             var shouldFail = false
             synchronized(lock) {
                 if (sessions[trackId] === session && generation == myGeneration) {
@@ -484,8 +490,8 @@ class SmartDownloadManager(
     }
 
     private fun noMatchMessage(trackId: String): String {
-        val title = repository.data.value.track(trackId)?.title ?: "this track"
-        return "No exact audio match found for “$title”. Use ⋮ to choose a source manually."
+        val title = repository.data.value.track(trackId)?.title ?: strings["smart.this_track"]
+        return strings.format("smart.no_match", title)
     }
 
     /**
@@ -507,8 +513,8 @@ class SmartDownloadManager(
             SmartDownloadState(
                 trackId = trackId,
                 phase = SmartDownloadPhase.DOWNLOADING,
-                message = "Downloading from Muify Cloud…",
-                sourceLabel = "Muify Cloud",
+                message = strings["smart.cloud.downloading"],
+                sourceLabel = strings["smart.source.cloud"],
                 progress = null,
             ),
         )
@@ -525,8 +531,8 @@ class SmartDownloadManager(
                             SmartDownloadState(
                                 trackId = trackId,
                                 phase = SmartDownloadPhase.DOWNLOADING,
-                                message = "Downloading from Muify Cloud… $percent%",
-                                sourceLabel = "Muify Cloud",
+                                message = strings.format("smart.cloud.downloading_percent", percent),
+                                sourceLabel = strings["smart.source.cloud"],
                                 progress = percent / 100f,
                             ),
                         )
@@ -547,7 +553,7 @@ class SmartDownloadManager(
             return true
         }
         if (downloaded && isPlayable(latest)) {
-            completeSession(trackId, "Downloaded “${latest.title}” · Muify Cloud", session)
+            completeSession(trackId, strings.format("smart.downloaded_with_label", latest.title, strings["smart.source.cloud"]), session)
             return true
         }
         val pausedNow = synchronized(lock) { paused && sessions[trackId] === session }
@@ -559,7 +565,7 @@ class SmartDownloadManager(
                 SmartDownloadState(
                     trackId = trackId,
                     phase = SmartDownloadPhase.SEARCHING,
-                    message = "Finding best audio match…",
+                    message = strings["smart.finding"],
                 ),
             )
         }
@@ -570,7 +576,7 @@ class SmartDownloadManager(
         val explicitUrl = track.downloadUrl?.takeIf { it.isNotBlank() }
             ?: track.sourceUrl?.takeIf { track.source == SourceKind.DIRECT && it.isNotBlank() }
         val direct = explicitUrl?.let { url ->
-            val label = if (track.source == SourceKind.ARCHIVE) "Internet Archive" else "Direct link"
+            val label = if (track.source == SourceKind.ARCHIVE) strings["smart.source.archive"] else strings["smart.source.direct"]
             SmartSourceCandidate.Direct(track = track.copy(downloadUrl = url), url = url, providerLabel = label)
         }
         val archiveAsync = async {
@@ -668,9 +674,10 @@ class SmartDownloadManager(
             val nextIndex = current.index + 1
             val next = current.candidates.getOrNull(nextIndex)
             if (next == null) {
-                val title = repository.data.value.track(trackId)?.title ?: "this track"
-                val detail = current.lastFailure?.let { " ($it)" }.orEmpty()
-                failureMessage = "Couldn't download “$title” automatically$detail. Use ⋮ to choose a source manually."
+                val title = repository.data.value.track(trackId)?.title ?: strings["smart.this_track"]
+                failureMessage = current.lastFailure?.let { reason ->
+                    strings.format("smart.auto_failed_detail", title, reason)
+                } ?: strings.format("smart.auto_failed", title)
                 current.parked = false
             } else {
                 current.index = nextIndex
@@ -700,7 +707,7 @@ class SmartDownloadManager(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                val reason = error.message?.takeIf { it.isNotBlank() } ?: "couldn't start download"
+                val reason = error.message?.takeIf { it.isNotBlank() } ?: strings["smart.reason.start_failed"]
                 var retryNext = false
                 synchronized(lock) {
                     if (sessions[trackId] !== activeSession || activeSession.startToken != token) return@launch
@@ -790,7 +797,7 @@ class SmartDownloadManager(
                             SmartDownloadState(
                                 trackId = trackId,
                                 phase = SmartDownloadPhase.DOWNLOADING,
-                                message = "Downloading from $label…",
+                                message = strings.format("smart.downloading_from", label),
                                 sourceLabel = label,
                                 qualityLabel = quality,
                                 progress = 0f,
@@ -822,7 +829,7 @@ class SmartDownloadManager(
             synchronized(lock) {
                 if (sessions[trackId] !== session || session.startToken != token) return
                 session.launching = false
-                session.lastFailure = "no magnet link"
+                session.lastFailure = strings["smart.reason.no_magnet"]
                 session.activeKind = null
                 session.activeId = null
             }
@@ -862,7 +869,7 @@ class SmartDownloadManager(
                     SmartDownloadState(
                         trackId = trackId,
                         phase = SmartDownloadPhase.DOWNLOADING,
-                        message = "Finding torrent details…",
+                        message = strings["smart.finding_torrent"],
                         sourceLabel = hit.providerName,
                         qualityLabel = candidate.qualityLabel,
                         progress = null,
@@ -915,7 +922,7 @@ class SmartDownloadManager(
                     SmartDownloadState(
                         trackId = trackId,
                         phase = SmartDownloadPhase.DOWNLOADING,
-                        message = if (task.metadataReady) "Downloading best match…" else "Finding torrent details…",
+                        message = if (task.metadataReady) strings["smart.downloading_best"] else strings["smart.finding_torrent"],
                         sourceLabel = hit.providerName,
                         qualityLabel = candidate.qualityLabel,
                         progress = null,
@@ -943,7 +950,7 @@ class SmartDownloadManager(
                     if (session.metadataDeadline > 0L && task.status == DownloadStatus.QUEUED && now() > session.metadataDeadline) {
                         // Never started (e.g. Wi-Fi-only guard). Fall through to the next candidate.
                         scope.launch { runCatching { downloads.removeTask(trackId) } }
-                        failActive(trackId, ActiveKind.HTTP, trackId, task.error ?: "download didn't start")
+                        failActive(trackId, ActiveKind.HTTP, trackId, task.error ?: strings["smart.reason.didnt_start"])
                         continue
                     }
                     if (task.status == DownloadStatus.RUNNING) {
@@ -954,7 +961,7 @@ class SmartDownloadManager(
                         SmartDownloadState(
                             trackId = trackId,
                             phase = SmartDownloadPhase.DOWNLOADING,
-                            message = "Downloading from ${prev?.sourceLabel ?: "source"}…",
+                            message = strings.format("smart.downloading_from", prev?.sourceLabel ?: strings["smart.source.generic"]),
                             sourceLabel = prev?.sourceLabel.orEmpty(),
                             qualityLabel = prev?.qualityLabel.orEmpty(),
                             progress = task.progress,
@@ -967,10 +974,10 @@ class SmartDownloadManager(
                     }
                     updateStateIfSession(
                         session,
-                        (prev?.asPaused() ?: SmartDownloadState(
+                        (prev?.asPausedLocalized() ?: SmartDownloadState(
                             trackId = trackId,
                             phase = SmartDownloadPhase.PAUSED,
-                            message = SMART_DOWNLOAD_PAUSED_MESSAGE,
+                            message = strings["smart.paused"],
                         )).copy(
                             sourceLabel = prev?.sourceLabel.orEmpty(),
                             qualityLabel = prev?.qualityLabel.orEmpty(),
@@ -979,13 +986,18 @@ class SmartDownloadManager(
                     )
                 }
                 DownloadStatus.COMPLETED -> {
-                    val title = repository.data.value.track(trackId)?.title ?: "track"
+                    val title = repository.data.value.track(trackId)?.title ?: strings["smart.track_generic"]
                     val label = listOf(prev?.sourceLabel.orEmpty(), prev?.qualityLabel.orEmpty())
                         .filter { it.isNotBlank() }.joinToString(" · ")
-                    completeSession(trackId, "Downloaded “$title”" + if (label.isNotBlank()) " · $label" else "", session)
+                    val message = if (label.isNotBlank()) {
+                        strings.format("smart.downloaded_with_label", title, label)
+                    } else {
+                        strings.format("smart.downloaded", title)
+                    }
+                    completeSession(trackId, message, session)
                 }
                 DownloadStatus.FAILED -> {
-                    val reason = task.error?.takeIf { it.isNotBlank() } ?: "download failed"
+                    val reason = task.error?.takeIf { it.isNotBlank() } ?: strings["smart.reason.download_failed"]
                     failActive(trackId, ActiveKind.HTTP, trackId, reason)
                     scope.launch { runCatching { downloads.removeTask(trackId) } }
                 }
@@ -1031,7 +1043,7 @@ class SmartDownloadManager(
                 -> {
                     if (!task.metadataReady && session.metadataDeadline > 0L && now() > session.metadataDeadline) {
                         val cleared = clearActive(trackId, ActiveKind.TORRENT, taskId)
-                        session.lastFailure = "torrent details timed out"
+                        session.lastFailure = strings["smart.reason.torrent_timeout"]
                         scope.launch { runCatching { torrents.cancelTask(taskId); torrents.removeTask(taskId) } }
                         if (cleared) startNextCandidate(trackId, session)
                         continue
@@ -1040,10 +1052,10 @@ class SmartDownloadManager(
                         synchronized(lock) { session.metadataDeadline = 0L }
                     }
                     val message = when {
-                        task.status == TorrentTaskStatus.IMPORTING -> "Adding best match to your library…"
-                        !task.metadataReady || task.status == TorrentTaskStatus.FETCHING_METADATA -> "Finding torrent details…"
-                        task.status == TorrentTaskStatus.CHECKING -> "Checking torrent files…"
-                        else -> "Downloading best match…"
+                        task.status == TorrentTaskStatus.IMPORTING -> strings["smart.adding_to_library"]
+                        !task.metadataReady || task.status == TorrentTaskStatus.FETCHING_METADATA -> strings["smart.finding_torrent"]
+                        task.status == TorrentTaskStatus.CHECKING -> strings["smart.checking_torrent"]
+                        else -> strings["smart.downloading_best"]
                     }
                     val actualQuality = task.selectedAudioFiles.singleOrNull()
                         ?.let { SmartCandidateRanker.fileQualityLabel(it.path) }
@@ -1061,16 +1073,21 @@ class SmartDownloadManager(
                     )
                 }
                 TorrentTaskStatus.COMPLETED -> {
-                    val title = repository.data.value.track(trackId)?.title ?: task.targetMatchTitle ?: "track"
+                    val title = repository.data.value.track(trackId)?.title ?: task.targetMatchTitle ?: strings["smart.track_generic"]
                     val actualQuality = task.selectedAudioFiles.singleOrNull()
                         ?.let { SmartCandidateRanker.fileQualityLabel(it.path) }
                         ?: prev?.qualityLabel.orEmpty()
                     val label = listOf(prev?.sourceLabel ?: task.originLabel, actualQuality)
                         .filter { it.isNotBlank() }.joinToString(" · ")
-                    completeSession(trackId, "Downloaded “$title”" + if (label.isNotBlank()) " · $label" else "", session)
+                    val message = if (label.isNotBlank()) {
+                        strings.format("smart.downloaded_with_label", title, label)
+                    } else {
+                        strings.format("smart.downloaded", title)
+                    }
+                    completeSession(trackId, message, session)
                 }
                 TorrentTaskStatus.FAILED -> {
-                    val reason = task.error?.takeIf { it.isNotBlank() } ?: "torrent failed"
+                    val reason = task.error?.takeIf { it.isNotBlank() } ?: strings["smart.reason.torrent_failed"]
                     val cleared = clearActive(trackId, ActiveKind.TORRENT, taskId)
                     session.lastFailure = reason
                     scope.launch { runCatching { torrents.removeTask(taskId) } }
@@ -1085,10 +1102,10 @@ class SmartDownloadManager(
                     }
                     updateStateIfSession(
                         session,
-                        (prev?.asPaused() ?: SmartDownloadState(
+                        (prev?.asPausedLocalized() ?: SmartDownloadState(
                             trackId = trackId,
                             phase = SmartDownloadPhase.PAUSED,
-                            message = SMART_DOWNLOAD_PAUSED_MESSAGE,
+                            message = strings["smart.paused"],
                         )).copy(
                             sourceLabel = prev?.sourceLabel ?: task.originLabel,
                             qualityLabel = prev?.qualityLabel.orEmpty(),
@@ -1173,11 +1190,14 @@ class SmartDownloadManager(
         }
     }
 
+    private fun SmartDownloadState.asPausedLocalized(): SmartDownloadState =
+        asPaused().copy(message = strings["smart.paused"])
+
     private fun pausedStateFor(trackId: String): SmartDownloadState =
-        _states.value[trackId]?.asPaused() ?: SmartDownloadState(
+        _states.value[trackId]?.asPausedLocalized() ?: SmartDownloadState(
             trackId = trackId,
             phase = SmartDownloadPhase.PAUSED,
-            message = SMART_DOWNLOAD_PAUSED_MESSAGE,
+            message = strings["smart.paused"],
         )
 
     private fun isPlayable(track: Track): Boolean {

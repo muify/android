@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -84,8 +85,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.muify.app.MuifyApplication
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.LocalAppLanguage
+import com.muify.app.i18n.LocalStrings
+import com.muify.app.i18n.layoutDirectionFor
+import com.muify.app.i18n.stringsFor
+import com.muify.app.ui.components.MuifyBrandMark
 import com.muify.app.ui.components.MuifySnackbarHost
 import com.muify.app.ui.components.UpdatePrompt
+import com.muify.app.ui.navigation.AccountRoute
 import com.muify.app.ui.navigation.AlbumRoute
 import com.muify.app.ui.navigation.ArchiveRoute
 import com.muify.app.ui.navigation.ArtistCollectionRoute
@@ -110,6 +118,7 @@ import com.muify.app.ui.screens.player.MiniPlayer
 import com.muify.app.ui.screens.player.NowPlayingScreen
 import com.muify.app.ui.screens.player.QueueOverlay
 import com.muify.app.ui.screens.search.SearchScreen
+import com.muify.app.ui.screens.settings.AccountScreen
 import com.muify.app.ui.screens.settings.DownloadsScreen
 import com.muify.app.ui.screens.settings.SettingsScreen
 import com.muify.app.ui.screens.settings.SourcesScreen
@@ -126,15 +135,16 @@ import com.muify.app.ui.sheets.ProfileSheet
 import com.muify.app.ui.sheets.TorrentSheet
 import com.muify.app.ui.sheets.TrackMenuSheet
 import com.muify.app.ui.theme.MuifyColors
+import com.muify.app.ui.theme.MuifyTheme
 import com.muify.app.ui.theme.MuifySpacing
 import com.muify.app.ui.theme.MuifyType
 import com.muify.app.update.UpdatePromptPolicy
 import kotlinx.coroutines.launch
 
-private enum class RootTab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
-    Home("Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    Search("Search", Icons.Rounded.Search, Icons.Outlined.Search),
-    Library("Your Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+private enum class RootTab(val labelKey: String, val selectedIcon: ImageVector, val icon: ImageVector) {
+    Home("nav.home", Icons.Rounded.Home, Icons.Outlined.Home),
+    Search("nav.search", Icons.Rounded.Search, Icons.Outlined.Search),
+    Library("nav.library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
 }
 
 @Composable
@@ -293,7 +303,14 @@ fun MuifyApp() {
         navigateRoot(HomeRoute)
     }
 
+    val language = AppLanguage.normalize(library.settings.language)
+    val strings = remember(language) { stringsFor(language) }
+    val layoutDirection = layoutDirectionFor(language)
+    MuifyTheme(language) {
     CompositionLocalProvider(
+        LocalStrings provides strings,
+        LocalAppLanguage provides language,
+        LocalLayoutDirection provides layoutDirection,
         LocalOverlays provides overlays,
         LocalOpenSearch provides { query ->
             vm.closeNowPlaying()
@@ -398,6 +415,13 @@ fun MuifyApp() {
                                     onBack = { navController.popBackStack() },
                                     onOpenDownloads = { navController.navigate(DownloadsRoute) },
                                     onOpenSources = { navController.navigate(SourcesRoute) },
+                                    onOpenAccount = { navController.navigate(AccountRoute) },
+                                )
+                            }
+                            composable<AccountRoute> {
+                                AccountScreen(
+                                    vm = vm,
+                                    onBack = { navController.popBackStack() },
                                 )
                             }
                             composable<DownloadsRoute> {
@@ -413,6 +437,7 @@ fun MuifyApp() {
                                     onBack = { navController.popBackStack() },
                                     onOpenDownloads = { navController.navigate(DownloadsRoute) },
                                     onOpenSearch = { openSearchFor(null) },
+                                    onOpenAccount = { navController.navigate(AccountRoute) },
                                 )
                             }
                         }
@@ -625,6 +650,10 @@ fun MuifyApp() {
                         overlays.profileOpen = false
                         navController.navigate(SourcesRoute)
                     },
+                    onOpenAccount = {
+                        overlays.profileOpen = false
+                        navController.navigate(AccountRoute)
+                    },
                 )
             }
             if (overlays.addMusicOpen) {
@@ -702,6 +731,7 @@ fun MuifyApp() {
             }
         }
     }
+    }
 }
 
 @Composable
@@ -712,7 +742,7 @@ private fun SplashScreen() {
                 Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(MuifyColors.Green),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MuifyColors.Black, modifier = Modifier.size(42.dp))
+                MuifyBrandMark(size = 42.dp)
             }
             Text("muify", style = MuifyType.Display.copy(fontSize = 34.sp, fontWeight = FontWeight.ExtraBold), color = MuifyColors.TextPrimary)
             Spacer(Modifier.height(4.dp))
@@ -723,6 +753,7 @@ private fun SplashScreen() {
 
 @Composable
 private fun MuifyBottomBar(current: RootTab, onSelect: (RootTab) -> Unit) {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -747,15 +778,16 @@ private fun MuifyBottomBar(current: RootTab, onSelect: (RootTab) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
+                val label = strings[tab.labelKey]
                 Icon(
                     imageVector = if (selected) tab.selectedIcon else tab.icon,
-                    contentDescription = tab.label,
+                    contentDescription = label,
                     tint = tint,
                     modifier = Modifier.size(25.dp),
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = tab.label,
+                    text = label,
                     style = MuifyType.NavLabel.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
                     color = tint,
                     maxLines = 1,

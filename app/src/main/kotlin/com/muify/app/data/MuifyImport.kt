@@ -1,5 +1,8 @@
 package com.muify.app.data
 
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.SourceKind
 import com.muify.app.model.stableId
@@ -96,11 +99,14 @@ object ImportParser {
         coerceInputValues = true
     }
 
-    fun parse(fileName: String, bytes: ByteArray): ParsedImport {
+    fun parse(
+        fileName: String,
+        bytes: ByteArray,
+        strings: AppStrings = stringsFor(AppLanguage.EN),
+    ): ParsedImport {
         if (bytes.size > MAX_IMPORT_BYTES) {
             throw ImportException(
-                "This file is ${bytes.size / (1024 * 1024)} MB. For large Spotify backups, run " +
-                    "tools/spotify_to_muify.py on a computer and import the smaller generated file.",
+                strings.format("data.import.too_large", bytes.size / (1024 * 1024)),
             )
         }
         val text = bytes.decodeToString()
@@ -109,24 +115,29 @@ object ImportParser {
         // (several times faster for the full multi-thousand-track library).
         if (head.contains("\"format\"") && head.contains(MUIFY_IMPORT_FORMAT)) {
             val parsed = runCatching { json.decodeFromString<MuifyImport>(text) }
-                .getOrElse { throw ImportException("The Muify library file is malformed: ${it.message}") }
+                .getOrElse {
+                    throw ImportException(strings.format("data.import.malformed_muify", it.message))
+                }
             return parsedFromMuifyImport(parsed)
         }
         val root = runCatching { json.parseToJsonElement(text) }
-            .getOrElse { throw ImportException("That file isn't valid JSON.") }
-        val obj = root as? JsonObject ?: throw ImportException("Unrecognized backup format.")
+            .getOrElse { throw ImportException(strings["data.import.invalid_json"]) }
+        val obj = root as? JsonObject ?: throw ImportException(strings["data.import.unrecognized_format"])
         val format = obj.string("format")
         return when {
-            format == MUIFY_IMPORT_FORMAT -> parseMuifyImport(obj)
+            format == MUIFY_IMPORT_FORMAT -> parseMuifyImport(obj, strings)
             obj["playlists"] is JsonArray && looksLikeAccountExport(obj) -> parseSpotifyAccountExport(obj)
             obj["playlists"] is JsonArray && looksLikeRichBackup(obj) -> parseRichBackup(obj)
             obj["tracks"] is JsonArray || obj["albums"] is JsonArray -> parseSpotifyLibrary(obj)
-            else -> throw ImportException("Unrecognized backup format in $fileName.")
+            else -> throw ImportException(strings.format("data.import.unrecognized_format_in", fileName))
         }
     }
 
-    fun merge(parts: List<ParsedImport>): ParsedImport {
-        if (parts.isEmpty()) throw ImportException("No files selected.")
+    fun merge(
+        parts: List<ParsedImport>,
+        strings: AppStrings = stringsFor(AppLanguage.EN),
+    ): ParsedImport {
+        if (parts.isEmpty()) throw ImportException(strings["data.import.no_files_selected"])
         val sorted = parts.sortedBy { it.priority }
         val tracks = LinkedHashMap<String, MuifyImportTrack>()
         for (part in sorted) {
@@ -206,9 +217,11 @@ object ImportParser {
         )
     }
 
-    private fun parseMuifyImport(obj: JsonObject): ParsedImport {
+    private fun parseMuifyImport(obj: JsonObject, strings: AppStrings): ParsedImport {
         val parsed = runCatching { json.decodeFromJsonElement<MuifyImport>(obj) }
-            .getOrElse { throw ImportException("The Muify library file is malformed: ${it.message}") }
+            .getOrElse {
+                throw ImportException(strings.format("data.import.malformed_muify", it.message))
+            }
         return parsedFromMuifyImport(parsed)
     }
 

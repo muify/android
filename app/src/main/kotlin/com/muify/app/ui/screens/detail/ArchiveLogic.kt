@@ -1,5 +1,6 @@
 package com.muify.app.ui.screens.detail
 
+import com.muify.app.i18n.AppStrings
 import com.muify.app.model.DownloadStatus
 import com.muify.app.model.DownloadTask
 import com.muify.app.model.Track
@@ -30,7 +31,8 @@ internal data class ArchiveRowState(
     val progress: Float? get() = if (status == ArchiveRowStatus.DOWNLOADING) task?.progress else null
 
     /** Clean, single-paragraph failure copy shown under the artist line for FAILED rows. */
-    val failureMessage: String? get() = if (status == ArchiveRowStatus.FAILED) archiveFailureMessage(task?.error) else null
+    fun failureMessage(strings: AppStrings): String? =
+        if (status == ArchiveRowStatus.FAILED) archiveFailureMessage(task?.error, strings) else null
 }
 
 /**
@@ -79,7 +81,9 @@ internal data class ArchiveDownloadProgress(
             else -> (completedCount + runningCount).coerceIn(1, downloadableCount)
         }
 
-    val label: String get() = "Downloading $currentCount of $downloadableCount…"
+    /** Localized banner copy: "Downloading X of N…". */
+    fun label(strings: AppStrings): String =
+        strings.format("archive.download.progress", currentCount, downloadableCount)
 }
 
 /** Ids of [tracks] that currently have playable local audio. */
@@ -135,31 +139,31 @@ internal fun archiveDownloadProgress(
 internal fun archiveTotalDurationMs(tracks: List<Track>): Long =
     tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
 
-internal fun archiveTrackCountLabel(count: Int): String =
-    if (count == 1) "1 track" else "$count tracks"
+internal fun archiveTrackCountLabel(count: Int, strings: AppStrings): String =
+    strings.plural(count.coerceAtLeast(0).toLong(), "common.count.track.one", "common.count.track.many")
 
 /** "2024 • 12 tracks • 44 min" — year and duration are omitted when unknown. */
-internal fun archiveMetaLine(year: Int?, tracks: List<Track>): String = buildList {
+internal fun archiveMetaLine(year: Int?, tracks: List<Track>, strings: AppStrings): String = buildList {
     if (year != null && year > 0) add(year.toString())
-    add(archiveTrackCountLabel(tracks.size))
+    add(archiveTrackCountLabel(tracks.size, strings))
     val totalMs = archiveTotalDurationMs(tracks)
-    if (totalMs > 0L) add(formatLongDuration(totalMs))
+    if (totalMs > 0L) add(formatLongDuration(totalMs, strings))
 }.joinToString(" • ")
 
 /** Footer provenance copy; the uploader supplies the licence, so the source page is the check. */
-internal fun archiveAttributionNotice(pageUrl: String): String =
-    "Licences are supplied by the uploader. Verify on the source page before relying on a work. Source: $pageUrl"
+internal fun archiveAttributionNotice(pageUrl: String, strings: AppStrings): String =
+    strings.format("archive.attribution", pageUrl)
 
 /** Compact failure copy for a row, with a usable fallback when the engine gave no message. */
-internal fun archiveFailureMessage(error: String?): String {
+internal fun archiveFailureMessage(error: String?, strings: AppStrings): String {
     val cleaned = error?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-    return cleaned.ifEmpty { "Download failed. Tap to retry." }
+    return cleaned.ifEmpty { strings["archive.failure_fallback"] }
 }
 
 /** User-facing message for a failed [ArchiveItem] fetch. */
-internal fun archiveErrorMessage(error: Throwable?): String {
+internal fun archiveErrorMessage(error: Throwable?, strings: AppStrings): String {
     val cleaned = error?.message?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-    return cleaned.ifEmpty { "Couldn't reach the Internet Archive. Check your connection and try again." }
+    return cleaned.ifEmpty { strings["archive.error.fallback"] }
 }
 
 /** Only plain http(s) links with a host are safe to hand to the system browser. */

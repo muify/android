@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import com.muify.app.MainActivity
 import com.muify.app.MuifyApplication
 import com.muify.app.R
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.DownloadStatus
 import com.muify.app.model.DownloadTask
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +37,12 @@ class DownloadService : Service() {
     private var lastSummary: String = ""
     private var lastNotifyAt: Long = 0L
     private var foregroundStarted = false
+    private var channelLanguage: String? = null
+
+    private fun appStrings(): AppStrings {
+        val app = application as? MuifyApplication ?: return stringsFor(null)
+        return stringsFor(app.container.repository.data.value.settings.language)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -67,6 +75,7 @@ class DownloadService : Service() {
     }
 
     private fun render(tasks: List<DownloadTask>) {
+        ensureChannelLanguage()
         val active = tasks.filter { it.isActive }
         if (active.isEmpty()) {
             if (foregroundStarted) stopSelfSafely() else stopSelf()
@@ -111,10 +120,11 @@ class DownloadService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val s = appStrings()
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_muify)
-            .setContentTitle("Muify downloads")
-            .setContentText("Checking the download queue…")
+            .setContentTitle(s["service.downloads.idle_title"])
+            .setContentText(s["service.downloads.idle_text"])
             .setContentIntent(pendingIntent)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -134,10 +144,15 @@ class DownloadService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val title = if (active.size == 1) "Downloading ${current.title}" else "Downloading ${active.size} tracks"
+        val s = appStrings()
+        val title = if (active.size == 1) {
+            s.format("service.downloads.title_one", current.title)
+        } else {
+            s.format("service.downloads.title_many", active.size)
+        }
         val text = when {
             percent != null -> "${current.artist} · $percent%"
-            current.status == DownloadStatus.QUEUED -> "Waiting to start…"
+            current.status == DownloadStatus.QUEUED -> s["service.downloads.waiting"]
             else -> current.artist
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -156,22 +171,36 @@ class DownloadService : Service() {
             builder.setProgress(0, 0, true)
         }
         if (active.size > 1) {
-            builder.setSubText("${active.count { it.status == DownloadStatus.RUNNING }} active · ${active.size} queued")
+            builder.setSubText(
+                s.format(
+                    "service.downloads.subtext",
+                    active.count { it.status == DownloadStatus.RUNNING },
+                    active.size,
+                ),
+            )
         }
         return builder.build()
     }
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
+        val s = appStrings()
+        channelLanguage = s.language
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Downloads",
+            s["service.downloads.channel_name"],
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Progress for music downloads"
+            description = s["service.downloads.channel_desc"]
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+    }
+
+    /** Recreates the channel with the stored-language name when the user switches language. */
+    private fun ensureChannelLanguage() {
+        val language = appStrings().language
+        if (language != channelLanguage) createChannel()
     }
 
     private fun stopSelfSafely() {

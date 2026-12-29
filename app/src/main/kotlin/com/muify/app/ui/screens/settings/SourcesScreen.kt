@@ -47,14 +47,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.cloud.AccountPlan
+import com.muify.app.cloud.AccountState
 import com.muify.app.cloud.CloudArchiveProgress
 import com.muify.app.enrich.EnrichmentProgress
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.CloudArchiveState
 import com.muify.app.model.CloudStatsSnapshot
 import com.muify.app.provider.ProviderCapability
 import com.muify.app.provider.ProviderDescriptor
 import com.muify.app.provider.ProviderKind
 import com.muify.app.provider.ProviderReadiness
+import com.muify.app.provider.localized
 import com.muify.app.sync.FolderSyncProgress
 import com.muify.app.telegram.TelegramSyncProgress
 import com.muify.app.ui.LocalOverlays
@@ -77,8 +82,10 @@ fun SourcesScreen(
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenAccount: () -> Unit,
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
+    val accountState by vm.accountState.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val torrents by vm.torrents.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
@@ -91,6 +98,7 @@ fun SourcesScreen(
     val cloudConnecting by vm.cloudConnecting.collectAsStateWithLifecycle()
     val cloudTokenAccepted by vm.cloudTokenAccepted.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
+    val s = LocalStrings.current
     val settings = library.settings
     val activeDownloads = downloads.count { it.isActive }
     val activeTorrents = torrents.count { it.isActive }
@@ -103,7 +111,7 @@ fun SourcesScreen(
             .fillMaxSize()
             .background(MuifyColors.Base),
     ) {
-        ScreenTopBar(title = "Music sources", onBack = onBack)
+        ScreenTopBar(title = s["sources.title"], onBack = onBack)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -111,7 +119,7 @@ fun SourcesScreen(
         ) {
             item(key = "intro") {
                 Text(
-                    text = "Muify plays only audio stored on this device. These are the legal sources you can use to bring music in.",
+                    text = s["sources.intro"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
@@ -120,6 +128,7 @@ fun SourcesScreen(
             item(key = "cloud") {
                 CloudArchiveCard(
                     state = library.cloud,
+                    account = accountState,
                     progress = cloudProgress,
                     connecting = cloudConnecting,
                     tokenAccepted = cloudTokenAccepted,
@@ -127,6 +136,7 @@ fun SourcesScreen(
                     onToggleEnabled = { enabled -> vm.setCloudEnabled(enabled) },
                     onSyncNow = { vm.syncCloudArchive() },
                     onDisconnect = { vm.disconnectCloud() },
+                    onOpenAccount = onOpenAccount,
                 )
             }
             item(key = "stream-cache") {
@@ -166,18 +176,18 @@ fun SourcesScreen(
                     onToggleEnabled = { enabled ->
                         if (enabled) {
                             overlays.confirmDialog = com.muify.app.ui.ConfirmDialogState(
-                                title = "Enable torrents?",
-                                message = "Torrent search uses public indexes and peer-to-peer traffic. Only download material you have the right to use. You can switch torrents off again at any time.",
-                                confirmLabel = "Enable torrents",
+                                title = s["sources.torrents.confirm_title"],
+                                message = s["sources.torrents.confirm_message"],
+                                confirmLabel = s["sources.torrents.toggle_title"],
                                 destructive = false,
                                 onConfirm = {
                                     vm.updateSettings { it.copy(torrentsEnabled = true) }
-                                    vm.showMessage("Torrents enabled")
+                                    vm.showMessage(s["sources.torrents.toast_enabled"])
                                 },
                             )
                         } else {
                             vm.updateSettings { it.copy(torrentsEnabled = false) }
-                            vm.showMessage("Torrents disabled")
+                            vm.showMessage(s["sources.torrents.toast_disabled"])
                         }
                     },
                 )
@@ -231,7 +241,7 @@ fun SourcesScreen(
                 )
             }
             item(key = "registry-label") {
-                RegistrySectionLabel(text = "Provider registry")
+                RegistrySectionLabel(text = s["sources.registry_label"])
             }
             items(
                 items = providers,
@@ -241,7 +251,7 @@ fun SourcesScreen(
             }
             item(key = "footer") {
                 Text(
-                    text = "Internet Archive licence metadata is supplied by uploaders; verify the source page before relying on a work. Muify does not bypass DRM. Sample music: Kai Engel (CC BY 3.0) and Jason Shaw / Audionautix (CC BY 3.0 US); see Settings → Sample music licences.",
+                    text = s["sources.footer"],
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
@@ -261,6 +271,7 @@ private fun MetadataEnrichmentCard(
     onEnrichMissing: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val running = progress.running
     val summary = progress.summary
     Surface(
@@ -277,7 +288,7 @@ private fun MetadataEnrichmentCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Metadata enrichment",
+                    text = s["sources.enrich.title"],
                     style = MuifyType.Greeting,
                     color = MuifyColors.TextPrimary,
                     modifier = Modifier
@@ -287,9 +298,9 @@ private fun MetadataEnrichmentCard(
                 Spacer(Modifier.width(8.dp))
                 StatusPill(
                     text = when {
-                        running -> "RUNNING"
-                        summary != null -> "LAST RUN"
-                        else -> "IDLE"
+                        running -> s["sources.enrich.status_running"]
+                        summary != null -> s["sources.enrich.status_last_run"]
+                        else -> s["sources.enrich.status_idle"]
                     },
                     color = if (running) MuifyColors.Green else MuifyColors.TextSecondary,
                 )
@@ -297,7 +308,7 @@ private fun MetadataEnrichmentCard(
             Spacer(Modifier.height(8.dp))
             if (running) {
                 Text(
-                    text = progress.phase.ifBlank { "Enriching library" },
+                    text = progress.phase.ifBlank { s["sources.enrich.default_phase"] },
                     style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -344,7 +355,7 @@ private fun MetadataEnrichmentCard(
                         text = if (progress.total > 0) {
                             "${progress.processed} / ${progress.total}"
                         } else {
-                            "${progress.processed} processed"
+                            s.format("sources.enrich.processed", progress.processed)
                         },
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
@@ -352,11 +363,11 @@ private fun MetadataEnrichmentCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    MuifyTextButton(text = "Cancel", onClick = onCancel)
+                    MuifyTextButton(text = s["common.cancel"], onClick = onCancel)
                 }
             } else if (summary != null) {
                 Text(
-                    text = enrichmentSummaryLine(summary),
+                    text = enrichmentSummaryLine(summary, s),
                     style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = MuifyColors.TextSecondary,
                 )
@@ -370,14 +381,14 @@ private fun MetadataEnrichmentCard(
                 }
             } else {
                 Text(
-                    text = "Fills missing covers, durations, genres, biographies and discographies from public databases. No audio is downloaded.",
+                    text = s["sources.enrich.description"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                 )
             }
             Spacer(Modifier.height(10.dp))
             MuifyPillButton(
-                text = "Enrich missing metadata",
+                text = s["sources.enrich.action"],
                 onClick = onEnrichMissing,
                 enabled = !running,
             )
@@ -390,26 +401,26 @@ private fun MetadataEnrichmentCard(
 // ---------------------------------------------------------------------------------------------
 
 // Ordered by how useful each capability is at a glance; kept to a compact set per card.
-private val CapabilityLabels: List<Pair<ProviderCapability, String>> = listOf(
-    ProviderCapability.METADATA_ONLY to "Metadata only",
-    ProviderCapability.ARTIST_PROFILE to "Artist profiles",
-    ProviderCapability.DISCOGRAPHY to "Discography",
-    ProviderCapability.COVER_ART to "Cover art",
-    ProviderCapability.GENRES to "Genres",
-    ProviderCapability.BIO to "Biographies",
-    ProviderCapability.ARTIST_IMAGE to "Artist images",
-    ProviderCapability.ALBUM_PROFILE to "Album profiles",
-    ProviderCapability.TRACK_METADATA to "Track metadata",
-    ProviderCapability.AUDIO_SEARCH to "Audio search",
-    ProviderCapability.FULL_LENGTH_AUDIO to "Full-length audio",
-    ProviderCapability.TORRENT_DOWNLOAD to "Torrent downloads",
-    ProviderCapability.LYRICS to "Lyrics",
+private val CapabilityLabelKeys: List<Pair<ProviderCapability, String>> = listOf(
+    ProviderCapability.METADATA_ONLY to "sources.capability.metadata_only",
+    ProviderCapability.ARTIST_PROFILE to "sources.capability.artist_profile",
+    ProviderCapability.DISCOGRAPHY to "sources.capability.discography",
+    ProviderCapability.COVER_ART to "sources.capability.cover_art",
+    ProviderCapability.GENRES to "sources.capability.genres",
+    ProviderCapability.BIO to "sources.capability.bio",
+    ProviderCapability.ARTIST_IMAGE to "sources.capability.artist_image",
+    ProviderCapability.ALBUM_PROFILE to "sources.capability.album_profile",
+    ProviderCapability.TRACK_METADATA to "sources.capability.track_metadata",
+    ProviderCapability.AUDIO_SEARCH to "sources.capability.audio_search",
+    ProviderCapability.FULL_LENGTH_AUDIO to "sources.capability.full_length_audio",
+    ProviderCapability.TORRENT_DOWNLOAD to "sources.capability.torrent_download",
+    ProviderCapability.LYRICS to "sources.capability.lyrics",
 )
 
-private fun capabilitySummary(capabilities: Set<ProviderCapability>): String =
-    CapabilityLabels.filter { (capability, _) -> capability in capabilities }
+private fun capabilitySummary(capabilities: Set<ProviderCapability>, s: AppStrings): String =
+    CapabilityLabelKeys.filter { (capability, _) -> capability in capabilities }
         .take(4)
-        .joinToString(" · ") { (_, label) -> label }
+        .joinToString(" · ") { (_, key) -> s[key] }
 
 private fun readinessSortRank(readiness: ProviderReadiness): Int = when (readiness) {
     ProviderReadiness.READY -> 0
@@ -440,12 +451,12 @@ private fun sortedProviderDescriptors(all: List<ProviderDescriptor>): List<Provi
         )
         .toList()
 
-private fun readinessLabel(readiness: ProviderReadiness): String = when (readiness) {
-    ProviderReadiness.READY -> "READY"
-    ProviderReadiness.NEEDS_KEY -> "NEEDS KEY"
-    ProviderReadiness.PLANNED -> "PLANNED"
-    ProviderReadiness.REJECTED -> "REJECTED"
-    ProviderReadiness.UNAVAILABLE -> "UNAVAILABLE"
+private fun readinessLabel(readiness: ProviderReadiness, s: AppStrings): String = when (readiness) {
+    ProviderReadiness.READY -> s["sources.readiness.ready"]
+    ProviderReadiness.NEEDS_KEY -> s["sources.readiness.needs_key"]
+    ProviderReadiness.PLANNED -> s["sources.readiness.planned"]
+    ProviderReadiness.REJECTED -> s["sources.readiness.rejected"]
+    ProviderReadiness.UNAVAILABLE -> s["sources.readiness.unavailable"]
 }
 
 private fun readinessColor(readiness: ProviderReadiness): Color = when (readiness) {
@@ -458,9 +469,10 @@ private fun readinessColor(readiness: ProviderReadiness): Color = when (readines
 
 @Composable
 private fun RegistrySectionLabel(text: String) {
+    val s = LocalStrings.current
     Text(
         text = text.uppercase(),
-        style = MuifyType.Overline,
+        style = MuifyType.Overline.copy(letterSpacing = if (s.isRtl) 0.sp else MuifyType.Overline.letterSpacing),
         color = MuifyColors.TextSecondary,
         modifier = Modifier
             .fillMaxWidth()
@@ -471,6 +483,8 @@ private fun RegistrySectionLabel(text: String) {
 
 @Composable
 private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
+    val s = LocalStrings.current
+    val display = remember(descriptor, s.language) { descriptor.localized(s) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -485,7 +499,7 @@ private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = descriptor.name,
+                    text = display.name,
                     style = MuifyType.RowTitle.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 16.sp,
@@ -500,19 +514,19 @@ private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
                 )
                 Spacer(Modifier.width(8.dp))
                 ProviderBadge(
-                    text = readinessLabel(descriptor.readiness),
+                    text = readinessLabel(descriptor.readiness, s),
                     color = readinessColor(descriptor.readiness),
                 )
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = descriptor.description,
+                text = display.description,
                 style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
                 color = MuifyColors.TextSecondary,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            val capabilities = capabilitySummary(descriptor.capabilities)
+            val capabilities = capabilitySummary(descriptor.capabilities, s)
             if (capabilities.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -526,7 +540,7 @@ private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
             if (descriptor.requiresKey) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Key required",
+                    text = s["sources.provider.key_required"],
                     style = MuifyType.Caption.copy(
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -539,7 +553,7 @@ private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
             if (descriptor.experimental) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Experimental",
+                    text = s["sources.provider.experimental"],
                     style = MuifyType.Caption.copy(
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -552,7 +566,7 @@ private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
             if (descriptor.legalNote.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = descriptor.legalNote,
+                    text = display.legalNote,
                     style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
                     color = MuifyColors.TextSecondary.copy(alpha = 0.75f),
                     maxLines = 2,
@@ -565,6 +579,7 @@ private fun ProviderDescriptorCard(descriptor: ProviderDescriptor) {
 
 @Composable
 private fun ProviderBadge(text: String, color: Color) {
+    val s = LocalStrings.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -577,7 +592,7 @@ private fun ProviderBadge(text: String, color: Color) {
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
-                letterSpacing = 0.7.sp,
+                letterSpacing = if (s.isRtl) 0.sp else 0.7.sp,
             ),
             color = color,
             maxLines = 1,
@@ -598,12 +613,13 @@ private fun InternetArchiveCard(
     onSearch: () -> Unit,
     onOpenDownloads: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     SourcesCard(
         title = "Internet Archive",
-        status = "AVAILABLE",
+        status = s["sources.status.available"],
         statusColor = MuifyColors.Green,
-        description = "Search Creative Commons and public-domain releases from the Internet Archive's netlabels collection and download full-length MP3 tracks to your device. The catalogue is built from community uploads, not major-label releases.",
+        description = s["sources.archive.description"],
     ) {
         if (activeDownloads > 0) {
             Spacer(Modifier.height(10.dp))
@@ -616,7 +632,11 @@ private fun InternetArchiveCard(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "$activeDownloads ${if (activeDownloads == 1) "download" else "downloads"} in progress",
+                    text = s.plural(
+                        activeDownloads,
+                        "sources.archive.downloads_in_progress.one",
+                        "sources.archive.downloads_in_progress.many",
+                    ),
                     style = MuifyType.Caption,
                     color = MuifyColors.Green,
                 )
@@ -638,13 +658,13 @@ private fun InternetArchiveCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Permissive licences only",
+                    text = s["sources.archive.permissive_title"],
                     style = MuifyType.RowTitle,
                     color = MuifyColors.TextPrimary,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "CC BY, BY-SA, CC0 and public-domain items are shown. Turn off to include NC and ND items for personal use.",
+                    text = s["sources.archive.permissive_description"],
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
                 )
@@ -660,8 +680,8 @@ private fun InternetArchiveCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MuifyPillButton(text = "Search", onClick = onSearch)
-            MuifyTextButton(text = "Downloads", onClick = onOpenDownloads)
+            MuifyPillButton(text = s["common.search"], onClick = onSearch)
+            MuifyTextButton(text = s["sources.downloads"], onClick = onOpenDownloads)
         }
     }
 }
@@ -675,14 +695,15 @@ private fun TorrentCard(
     onOpenDownloads: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
 ) {
+    val s = LocalStrings.current
     SourcesCard(
-        title = "Torrents & music search",
-        status = if (enabled) "ENABLED" else "OFF BY DEFAULT",
+        title = s["sources.torrents.title"],
+        status = if (enabled) s["sources.status.enabled"] else s["sources.status.off_by_default"],
         statusColor = if (enabled) MuifyColors.Green else MuifyColors.TextSecondary,
         description = if (enabled) {
-            "Search Torrents-CSV, BT4G, Knaben and The Pirate Bay for Hi-Res and lossless releases, or add a .torrent file, URL or magnet link. Muify selects audio files only and imports them into Local Files."
+            s["sources.torrents.description_on"]
         } else {
-            "Torrent search and downloads are off unless you enable them. When enabled, Muify searches public indexes for Hi-Res and lossless releases or adds a .torrent, URL or magnet link, keeping audio files only."
+            s["sources.torrents.description_off"]
         },
     ) {
         Spacer(Modifier.height(10.dp))
@@ -692,16 +713,16 @@ private fun TorrentCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Enable torrents",
+                    text = s["sources.torrents.toggle_title"],
                     style = MuifyType.RowTitle,
                     color = MuifyColors.TextPrimary,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (enabled) {
-                        "Torrents are on for this device. Turn them off at any time."
+                        s["sources.torrents.toggle_on_desc"]
                     } else {
-                        "Turn this on to search public indexes and download torrents on this phone. You confirm before torrents are enabled."
+                        s["sources.torrents.toggle_off_desc"]
                     },
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
@@ -724,7 +745,11 @@ private fun TorrentCard(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "$activeTorrents torrent ${if (activeTorrents == 1) "download" else "downloads"} in progress",
+                    text = s.plural(
+                        activeTorrents,
+                        "sources.torrents.downloads_in_progress.one",
+                        "sources.torrents.downloads_in_progress.many",
+                    ),
                     style = MuifyType.Caption,
                     color = MuifyColors.Green,
                 )
@@ -733,9 +758,9 @@ private fun TorrentCard(
         Spacer(Modifier.height(10.dp))
         Text(
             text = if (completedTorrents > 0) {
-                "$completedTorrents completed · 4 public indexes · BitTorrent v1 · audio-only selection"
+                s.format("sources.torrents.completed_summary", completedTorrents)
             } else {
-                "Sources: Torrents-CSV · BT4G · Knaben · The Pirate Bay · .torrent files · magnet links"
+                s["sources.torrents.sources_line"]
             },
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
@@ -745,8 +770,8 @@ private fun TorrentCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MuifyPillButton(text = "Search / add torrents", onClick = onAddTorrent, enabled = enabled)
-            MuifyTextButton(text = "Downloads", onClick = onOpenDownloads)
+            MuifyPillButton(text = s["sources.torrents.search_add"], onClick = onAddTorrent, enabled = enabled)
+            MuifyTextButton(text = s["sources.downloads"], onClick = onOpenDownloads)
         }
     }
 }
@@ -759,25 +784,33 @@ private fun PhoneFoldersCard(
     onManageFolders: () -> Unit,
     onSyncAll: () -> Unit,
 ) {
+    val s = LocalStrings.current
     SourcesCard(
-        title = "Phone folders",
+        title = s["sources.folders.title"],
         status = when {
-            progress.running && progress.verifying -> "VERIFYING"
-            progress.running -> "SYNCING"
-            folderCount > 0 -> "READY"
-            else -> "NOT SET"
+            progress.running && progress.verifying -> s["sources.status.verifying"]
+            progress.running -> s["sources.status.syncing"]
+            folderCount > 0 -> s["sources.status.ready"]
+            else -> s["sources.status.not_set"]
         },
         statusColor = if (progress.running) MuifyColors.Info else if (folderCount > 0) MuifyColors.Green else MuifyColors.TextSecondary,
-        description = "Mirror music folders on this phone into Muify. Sync runs automatically when folder contents change, when the app opens or returns to the foreground, and periodically while open. New and changed files are imported; files removed from synced folders are removed from the library.",
+        description = s["sources.folders.description"],
     ) {
         Spacer(Modifier.height(10.dp))
         Text(
             text = when {
-                progress.running && progress.scanning -> "Scanning “${progress.folderName}”…"
-                progress.running && progress.verifying -> "Verifying “${progress.folderName}” · ${progress.processed}/${progress.total}"
-                progress.running -> "Syncing “${progress.folderName}” · ${progress.processed}/${progress.total}"
-                folderCount == 0 -> "No folders are synced yet"
-                else -> "$folderCount ${if (folderCount == 1) "folder" else "folders"} · $fileCount audio ${if (fileCount == 1) "file" else "files"} tracked"
+                progress.running && progress.scanning ->
+                    s.format("sources.folders.scanning", progress.folderName)
+                progress.running && progress.verifying ->
+                    s.format("sources.folders.verifying_progress", progress.folderName, progress.processed, progress.total)
+                progress.running ->
+                    s.format("sources.folders.syncing_progress", progress.folderName, progress.processed, progress.total)
+                folderCount == 0 -> s["sources.folders.empty"]
+                else -> s.format(
+                    "sources.folders.summary",
+                    s.plural(folderCount, "sources.folders.folder.one", "sources.folders.folder.many"),
+                    s.plural(fileCount, "sources.folders.audio_tracked.one", "sources.folders.audio_tracked.many"),
+                )
             },
             style = MuifyType.Caption,
             color = if (progress.running) MuifyColors.Green else MuifyColors.TextSecondary,
@@ -787,13 +820,13 @@ private fun PhoneFoldersCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MuifyPillButton(text = "Manage folders", onClick = onManageFolders)
+            MuifyPillButton(text = s["sources.folders.manage"], onClick = onManageFolders)
             if (folderCount > 0) {
                 MuifyTextButton(
                     text = when {
-                        progress.verifying -> "Verifying…"
-                        progress.running -> "Syncing…"
-                        else -> "Sync all"
+                        progress.verifying -> s["sources.folders.verifying"]
+                        progress.running -> s["sources.folders.syncing"]
+                        else -> s["sources.folders.sync_all"]
                     },
                     onClick = onSyncAll,
                     enabled = !progress.running,
@@ -811,18 +844,23 @@ private fun LocalFilesCard(
     syncing: Boolean,
     onSyncNow: () -> Unit,
 ) {
+    val s = LocalStrings.current
     SourcesCard(
-        title = "Local files",
-        status = if (syncing) "SYNCING" else "READY",
+        title = s["sources.local.title"],
+        status = if (syncing) s["sources.status.syncing"] else s["sources.status.ready"],
         statusColor = if (syncing) MuifyColors.Info else MuifyColors.Green,
-        description = "Audio stored on this device: files you import through the system picker and synced phone folders. Synced folders are checked automatically when their content changes, on startup/foreground and periodically; tap Sync now to check immediately.",
+        description = s["sources.local.description"],
     ) {
         Spacer(Modifier.height(10.dp))
         Text(
             text = if (folderCount == 0) {
-                "MP3, M4A/AAC, FLAC, OGG/Opus, WAV and WebM • no synced folders yet"
+                s.format("sources.local.formats_no_folders", s["sources.local.formats"])
             } else {
-                "MP3, M4A/AAC, FLAC, OGG/Opus, WAV and WebM • $folderCount synced ${if (folderCount == 1) "folder" else "folders"}"
+                s.format(
+                    "sources.local.formats_with_folders",
+                    s["sources.local.formats"],
+                    s.plural(folderCount, "sources.local.synced_folder.one", "sources.local.synced_folder.many"),
+                )
             },
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
@@ -833,12 +871,12 @@ private fun LocalFilesCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MuifyPillButton(
-                text = if (importing) "Importing…" else "Import audio files",
+                text = if (importing) s["sources.importing"] else s["sources.local.import_button"],
                 onClick = onImport,
                 enabled = !importing,
             )
             MuifyTextButton(
-                text = if (syncing) "Syncing…" else "Sync now",
+                text = if (syncing) s["sources.syncing"] else s["sources.sync_now"],
                 onClick = onSyncNow,
                 enabled = !syncing,
             )
@@ -848,20 +886,21 @@ private fun LocalFilesCard(
 
 @Composable
 private fun DirectLinkCard(onAddLink: () -> Unit) {
+    val s = LocalStrings.current
     SourcesCard(
-        title = "Direct link",
-        status = "READY",
+        title = s["sources.direct.title"],
+        status = s["sources.status.ready"],
         statusColor = MuifyColors.Green,
-        description = "Attach a direct HTTPS audio URL that you have the rights to use. Muify rejects local and private network addresses, and you confirm permission before the link is accepted.",
+        description = s["sources.direct.description"],
     ) {
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Links must point straight to an audio file; streaming pages and DRM-protected services aren't supported.",
+            text = s["sources.direct.note"],
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )
         Spacer(Modifier.height(14.dp))
-        MuifyPillButton(text = "Add from link", onClick = onAddLink)
+        MuifyPillButton(text = s["sources.direct.add_button"], onClick = onAddLink)
     }
 }
 
@@ -870,21 +909,22 @@ private fun SpotifyImportCard(
     importing: Boolean,
     onImport: () -> Unit,
 ) {
+    val s = LocalStrings.current
     SourcesCard(
-        title = "Spotify library import",
-        status = "METADATA ONLY",
+        title = s["sources.spotify.title"],
+        status = s["sources.status.metadata_only"],
         statusColor = MuifyColors.Warning,
-        description = "Import playlists, liked songs and track metadata from a Spotify export or a converted Muify bundle. No audio is included: Spotify offers no download API, so imported tracks stay metadata-only until you attach local files or links.",
+        description = s["sources.spotify.description"],
     ) {
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Accepts Playlist1.json, YourLibrary.json or a muify-import-v1 bundle.",
+            text = s["sources.spotify.note"],
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )
         Spacer(Modifier.height(14.dp))
         MuifyPillButton(
-            text = if (importing) "Importing…" else "Import data",
+            text = if (importing) s["sources.importing"] else s["sources.spotify.import_button"],
             onClick = onImport,
             enabled = !importing,
         )
@@ -909,6 +949,7 @@ private fun TelegramCard(
     onSaveServer: (String) -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    val s = LocalStrings.current
     var tokenInput by remember { mutableStateOf("") }
     var serverInput by remember(apiBaseUrl) { mutableStateOf(apiBaseUrl) }
     // Clear the typed token once the manager has validated and saved it; never read the saved one.
@@ -916,10 +957,10 @@ private fun TelegramCard(
         if (tokenAccepted > 0) tokenInput = ""
     }
     val status = when {
-        connecting -> "CONNECTING"
-        progress.running -> "SYNCING"
-        connected -> "CONNECTED"
-        else -> "NOT CONNECTED"
+        connecting -> s["sources.status.connecting"]
+        progress.running -> s["sources.status.syncing"]
+        connected -> s["sources.status.connected"]
+        else -> s["sources.status.not_connected"]
     }
     val statusColor = when {
         connecting || progress.running -> MuifyColors.Info
@@ -927,14 +968,14 @@ private fun TelegramCard(
         else -> MuifyColors.TextSecondary
     }
     SourcesCard(
-        title = "Telegram bot inbox",
+        title = s["sources.telegram.title"],
         status = status,
         statusColor = statusColor,
-        description = "Use your own official @BotFather bot as a private inbox. Add the bot to a channel or group; audio and music files posted after it joined are downloaded into Telegram Files. Syncs automatically like folder sync, and Sync now checks immediately.",
+        description = s["sources.telegram.description"],
     ) {
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Create a bot with @BotFather, copy its token and paste it below. Add it to a channel or group as admin (or disable group privacy in @BotFather) so it can see music posts. Only files posted after it joined are synced; other media is ignored.",
+            text = s["sources.telegram.instructions"],
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )
@@ -943,10 +984,20 @@ private fun TelegramCard(
             val username = botUsername.trim().removePrefix("@")
             Text(
                 text = buildString {
-                    append("Connected")
-                    if (username.isNotEmpty()) append(" as @$username")
+                    if (username.isNotEmpty()) {
+                        append(s.format("sources.telegram.connected_as", "@$username"))
+                    } else {
+                        append(s["sources.telegram.connected"])
+                    }
                     if (activeChats > 0) {
-                        append(" · $activeChats active ${if (activeChats == 1) "chat" else "chats"}")
+                        append(" · ")
+                        append(
+                            s.plural(
+                                activeChats,
+                                "sources.telegram.active_chat.one",
+                                "sources.telegram.active_chat.many",
+                            ),
+                        )
                     }
                 },
                 style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
@@ -960,9 +1011,9 @@ private fun TelegramCard(
             value = tokenInput,
             onValueChange = { tokenInput = it },
             placeholder = if (connected) {
-                "Token saved — paste a new token to replace it"
+                s["sources.telegram.token_placeholder_saved"]
             } else {
-                "Bot token from @BotFather (123456789:AA…)"
+                s["sources.telegram.token_placeholder"]
             },
             enabled = !connecting,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
@@ -971,7 +1022,7 @@ private fun TelegramCard(
         if (connecting) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Checking the token with Telegram…",
+                text = s["sources.telegram.checking_token"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
             )
@@ -995,15 +1046,15 @@ private fun TelegramCard(
         ) {
             MuifyPillButton(
                 text = when {
-                    connecting -> "Connecting…"
-                    connected -> "Save token"
-                    else -> "Connect"
+                    connecting -> s["common.connecting"]
+                    connected -> s["sources.telegram.save_token"]
+                    else -> s["sources.connect"]
                 },
                 onClick = { onConnect(tokenInput) },
                 enabled = !connecting && !progress.running,
             )
             MuifyTextButton(
-                text = if (progress.running) "Syncing…" else "Sync now",
+                text = if (progress.running) s["sources.syncing"] else s["sources.sync_now"],
                 onClick = onSyncNow,
                 enabled = connected && !progress.running && !connecting,
             )
@@ -1011,7 +1062,7 @@ private fun TelegramCard(
         if (connected) {
             Spacer(Modifier.height(2.dp))
             MuifyTextButton(
-                text = "Disconnect",
+                text = s["sources.disconnect"],
                 onClick = onDisconnect,
                 enabled = !connecting,
                 color = MuifyColors.Error,
@@ -1019,16 +1070,16 @@ private fun TelegramCard(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Large files & local Bot API server",
+            text = s["sources.telegram.large_title"],
             style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
             color = MuifyColors.TextPrimary,
         )
         Spacer(Modifier.height(4.dp))
         Text(
             text = if (apiBaseUrl.isBlank()) {
-                "Using the official Telegram cloud API, which caps downloads at 20 MB. Larger files are kept pending, not skipped. Point Muify at your own local Bot API server (telegram-bot-api) to download files up to 2 GB."
+                s["sources.telegram.large_cloud_desc"]
             } else {
-                "Using local Bot API server $apiBaseUrl (up to 2 GB per file). Files above that limit stay pending."
+                s.format("sources.telegram.large_local_desc", apiBaseUrl)
             },
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
@@ -1037,9 +1088,17 @@ private fun TelegramCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 text = if (apiBaseUrl.isBlank()) {
-                    "$pendingLargeCount ${if (pendingLargeCount == 1) "file is" else "files are"} over 20 MB waiting — add a local Bot API server below to download ${if (pendingLargeCount == 1) "it" else "them"}."
+                    s.plural(
+                        pendingLargeCount,
+                        "sources.telegram.pending_cloud.one",
+                        "sources.telegram.pending_cloud.many",
+                    )
                 } else {
-                    "$pendingLargeCount ${if (pendingLargeCount == 1) "file is" else "files are"} still pending (above the 2 GB Bot API limit or failed to download)."
+                    s.plural(
+                        pendingLargeCount,
+                        "sources.telegram.pending_local.one",
+                        "sources.telegram.pending_local.many",
+                    )
                 },
                 style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
                 color = MuifyColors.Warning,
@@ -1049,7 +1108,7 @@ private fun TelegramCard(
         MuifyTextField(
             value = serverInput,
             onValueChange = { serverInput = it },
-            placeholder = "Local Bot API server URL (optional, e.g. http://192.168.1.10:8081)",
+            placeholder = s["sources.telegram.server_placeholder"],
             enabled = !connecting && !progress.running,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onSaveServer(serverInput) }),
@@ -1060,13 +1119,13 @@ private fun TelegramCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MuifyPillButton(
-                text = "Save server",
+                text = s["sources.telegram.save_server"],
                 onClick = { onSaveServer(serverInput) },
                 enabled = !connecting && !progress.running,
             )
             if (apiBaseUrl.isNotBlank()) {
                 MuifyTextButton(
-                    text = "Use cloud API",
+                    text = s["sources.telegram.use_cloud"],
                     onClick = {
                         serverInput = ""
                         onSaveServer("")
@@ -1077,7 +1136,7 @@ private fun TelegramCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Third-party downloader bots aren't used. Your token is stored only in Muify's private app data and sent only to the configured Bot API server.",
+            text = s["sources.telegram.privacy_note"],
             style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
             color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
         )
@@ -1086,6 +1145,7 @@ private fun TelegramCard(
 
 @Composable
 private fun TelegramSyncProgressBlock(progress: TelegramSyncProgress) {
+    val s = LocalStrings.current
     val handled = progress.imported + progress.pendingLarge + progress.failed
     val fraction = if (progress.found > 0) {
         (handled.toFloat() / progress.found.toFloat()).coerceIn(0f, 1f)
@@ -1093,7 +1153,7 @@ private fun TelegramSyncProgressBlock(progress: TelegramSyncProgress) {
         null
     }
     Text(
-        text = progress.message.ifBlank { progress.phase.ifBlank { "Syncing Telegram…" } },
+        text = progress.message.ifBlank { progress.phase.ifBlank { s["sources.telegram.syncing_fallback"] } },
         style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
         color = MuifyColors.TextPrimary,
         maxLines = 2,
@@ -1135,7 +1195,14 @@ private fun TelegramSyncProgressBlock(progress: TelegramSyncProgress) {
     }
     Spacer(Modifier.height(6.dp))
     Text(
-        text = "${progress.chats} ${if (progress.chats == 1) "chat" else "chats"} · ${progress.found} found · ${progress.imported} imported · ${progress.pendingLarge} pending · ${progress.failed} failed",
+        text = s.format(
+            "sources.telegram.progress.summary",
+            s.plural(progress.chats, "sources.telegram.progress.chats.one", "sources.telegram.progress.chats.many"),
+            progress.found,
+            progress.imported,
+            progress.pendingLarge,
+            progress.failed,
+        ),
         style = MuifyType.Caption,
         color = MuifyColors.TextSecondary,
         maxLines = 2,
@@ -1151,13 +1218,14 @@ private fun TelegramLastRunBlock(
     lastSummary: String,
     lastError: String,
 ) {
+    val s = LocalStrings.current
     val summary = lastSummary.trim().ifBlank { progress.message.trim() }
-    val relative = relativeTime(lastSyncAt).replaceFirstChar { it.lowercaseChar() }
+    val relative = relativeTime(lastSyncAt, strings = s).replaceFirstChar { it.lowercaseChar() }
     val statusLine = when {
-        summary.isNotEmpty() && relative.isNotBlank() -> "Last sync $relative — $summary"
+        summary.isNotEmpty() && relative.isNotBlank() -> s.format("sources.last_sync", relative, summary)
         summary.isNotEmpty() -> summary
-        connected -> "Not synced yet — syncs automatically, or tap Sync now to check for new files."
-        else -> "No bot connected yet. Paste a token from @BotFather to start."
+        connected -> s["sources.telegram.not_synced_hint"]
+        else -> s["sources.telegram.no_bot_hint"]
     }
     Text(
         text = statusLine,
@@ -1184,6 +1252,7 @@ private fun StreamCacheCard(
     loadSize: suspend () -> Long,
     onClear: suspend () -> Unit,
 ) {
+    val s = LocalStrings.current
     var sizeBytes by remember { mutableStateOf<Long?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -1191,10 +1260,10 @@ private fun StreamCacheCard(
         sizeBytes = runCatching { loadSize() }.getOrDefault(0L)
     }
     SourcesCard(
-        title = "Stream cache",
-        status = if (clearing) "CLEARING" else "STREAMED AUDIO",
+        title = s["sources.stream.title"],
+        status = if (clearing) s["sources.status.clearing"] else s["sources.status.streamed_audio"],
         statusColor = if (clearing) MuifyColors.Info else MuifyColors.TextSecondary,
-        description = "Cloud tracks you play online are cached here temporarily so replaying them is instant. The cache holds up to 512 MB and evicts the least recently used audio automatically. Offline downloads are stored separately and are never cleared here.",
+        description = s["sources.stream.description"],
     ) {
         Spacer(Modifier.height(10.dp))
         Row(
@@ -1209,7 +1278,7 @@ private fun StreamCacheCard(
                 modifier = Modifier.weight(1f),
             )
             MuifyTextButton(
-                text = "Clear",
+                text = s["common.clear"],
                 onClick = {
                     if (!clearing) {
                         clearing = true
@@ -1229,6 +1298,7 @@ private fun StreamCacheCard(
 @Composable
 private fun CloudArchiveCard(
     state: CloudArchiveState,
+    account: AccountState,
     progress: CloudArchiveProgress,
     connecting: Boolean,
     tokenAccepted: Int,
@@ -1236,20 +1306,24 @@ private fun CloudArchiveCard(
     onToggleEnabled: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onDisconnect: () -> Unit,
+    onOpenAccount: () -> Unit,
 ) {
+    val s = LocalStrings.current
     var urlInput by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
     var tokenInput by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
     // Clear the typed token once the manager has validated and saved it; never read the saved one.
     LaunchedEffect(tokenAccepted) {
         if (tokenAccepted > 0) tokenInput = ""
     }
     val connected = state.token.isNotBlank()
+    val signedIn = account as? AccountState.SignedIn
     val busy = connecting || progress.running
     val status = when {
-        connecting -> "CONNECTING"
-        progress.running -> "SYNCING"
-        connected -> "CONNECTED"
-        else -> "NOT CONNECTED"
+        connecting -> s["sources.status.connecting"]
+        progress.running -> s["sources.status.syncing"]
+        connected -> s["sources.status.connected"]
+        else -> s["sources.status.not_connected"]
     }
     val statusColor = when {
         connecting || progress.running -> MuifyColors.Info
@@ -1257,21 +1331,88 @@ private fun CloudArchiveCard(
         else -> MuifyColors.TextSecondary
     }
     SourcesCard(
-        title = "Cloud archive",
+        title = s["sources.cloud.title"],
         status = status,
         statusColor = statusColor,
-        description = "Merge your self-hosted Muify Cloud archive into this phone. Cloud artists, albums and tracks are added to your library; when a cloud entry matches a local one, the cloud metadata wins. Your own files, playlists, likes and history are never removed.",
+        description = s["sources.cloud.description"],
     ) {
         Spacer(Modifier.height(8.dp))
+        if (signedIn != null) {
+            val email = signedIn.email.ifBlank { signedIn.user.email }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = signedIn.user.effectiveDisplayName.ifBlank {
+                            email.ifBlank { s["sources.cloud.account_fallback"] }
+                        },
+                        style = MuifyType.RowTitle,
+                        color = MuifyColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (signedIn.user.effectiveDisplayName.isNotBlank() && email.isNotBlank()) {
+                        Text(
+                            text = email,
+                            style = MuifyType.Caption,
+                            color = MuifyColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                StatusPill(
+                    text = s[
+                        if (signedIn.plan == AccountPlan.MEMBER) "account.plan.member" else "account.plan.free",
+                    ],
+                    color = if (signedIn.plan == AccountPlan.MEMBER) MuifyColors.Green else MuifyColors.TextSecondary,
+                )
+                Spacer(Modifier.width(4.dp))
+                MuifyTextButton(
+                    text = s["sources.cloud.manage"],
+                    onClick = onOpenAccount,
+                    enabled = !connecting,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = cloudUsageSummary(signedIn, s),
+                style = MuifyType.Caption.copy(fontWeight = FontWeight.Medium),
+                color = MuifyColors.TextSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+        } else {
+            Text(
+                text = s["sources.cloud.signed_out"],
+                style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                color = MuifyColors.TextSecondary,
+            )
+            Spacer(Modifier.height(8.dp))
+            MuifyPillButton(
+                text = s["sources.cloud.sign_in"],
+                onClick = onOpenAccount,
+                enabled = !busy,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         if (connected) {
             val host = state.baseUrl.substringAfter("://").ifBlank { state.baseUrl }
             Text(
                 text = buildString {
-                    append("Connected to $host")
+                    append(s.format("sources.cloud.connected_to", host))
                     if (state.cloudTracksImported > 0) {
-                        append(" · ${formatCount(state.cloudTracksImported.toLong())} cloud ")
-                        append(if (state.cloudTracksImported == 1) "track" else "tracks")
-                        append(" linked")
+                        append(" · ")
+                        val countKey = if (state.cloudTracksImported == 1) {
+                            "sources.cloud.linked_tracks.one"
+                        } else {
+                            "sources.cloud.linked_tracks.many"
+                        }
+                        append(s.format(countKey, formatCount(state.cloudTracksImported.toLong())))
                     }
                 },
                 style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
@@ -1281,27 +1422,6 @@ private fun CloudArchiveCard(
             )
             Spacer(Modifier.height(8.dp))
         }
-        MuifyTextField(
-            value = urlInput,
-            onValueChange = { urlInput = it },
-            placeholder = "Cloud server URL",
-            enabled = !busy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-        )
-        Spacer(Modifier.height(8.dp))
-        MuifyTextField(
-            value = tokenInput,
-            onValueChange = { tokenInput = it },
-            placeholder = if (connected) {
-                "Token saved — paste a new token to replace it"
-            } else {
-                "Cloud archive API token"
-            },
-            enabled = !busy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onSave(urlInput, tokenInput, state.enabled) }),
-        )
-        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1318,13 +1438,13 @@ private fun CloudArchiveCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Use cloud for missing downloads",
+                    text = s["sources.cloud.toggle_title"],
                     style = MuifyType.RowTitle,
                     color = MuifyColors.TextPrimary,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Download buttons request cloud audio with top priority; only the songs, albums and artists you ask for are downloaded to this phone. Missing tracks try Muify Cloud first, then fall back to the legal sources.",
+                    text = s["sources.cloud.toggle_desc"],
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
                 )
@@ -1355,41 +1475,106 @@ private fun CloudArchiveCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MuifyPillButton(
-                text = when {
-                    connecting -> "Connecting…"
-                    connected -> "Save"
-                    else -> "Connect"
-                },
-                onClick = { onSave(urlInput, tokenInput, state.enabled) },
-                enabled = !busy,
-            )
             MuifyTextButton(
-                text = if (progress.running) "Syncing…" else "Sync now",
+                text = if (progress.running) s["sources.syncing"] else s["sources.sync_now"],
                 onClick = onSyncNow,
                 enabled = connected && !busy,
             )
         }
-        if (connected) {
-            Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(MuifyColors.Divider))
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             MuifyTextButton(
-                text = "Disconnect",
-                onClick = onDisconnect,
-                enabled = !connecting,
-                color = MuifyColors.Error,
+                text = if (showAdvanced) s["sources.cloud.hide_advanced"] else s["sources.cloud.advanced"],
+                onClick = { showAdvanced = !showAdvanced },
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = s["sources.cloud.manual_key"],
+                style = MuifyType.Caption,
+                color = MuifyColors.TextSecondary,
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "The token is stored only in Muify's private app data (library.json) and sent only to the cloud URL above. Sync merges metadata and never deletes local-only files or playlists.",
-            style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
-            color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
-        )
+        if (showAdvanced) {
+            Spacer(Modifier.height(6.dp))
+            MuifyTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                placeholder = s["sources.cloud.server_placeholder"],
+                enabled = !busy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(8.dp))
+            MuifyTextField(
+                value = tokenInput,
+                onValueChange = { tokenInput = it },
+                placeholder = if (connected) {
+                    s["sources.cloud.key_placeholder_saved"]
+                } else {
+                    s["sources.cloud.key_placeholder"]
+                },
+                enabled = !busy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onSave(urlInput, tokenInput, state.enabled) }),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MuifyPillButton(
+                    text = when {
+                        connecting -> s["common.connecting"]
+                        connected -> s["common.save"]
+                        else -> s["sources.connect"]
+                    },
+                    onClick = { onSave(urlInput, tokenInput, state.enabled) },
+                    enabled = !busy,
+                )
+                if (connected) {
+                    MuifyTextButton(
+                        text = s["sources.disconnect"],
+                        onClick = onDisconnect,
+                        enabled = !connecting,
+                        color = MuifyColors.Error,
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = s["sources.cloud.key_storage_note"],
+                style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
+            )
+        } else {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = s["sources.cloud.existing_keys_note"],
+                style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
+            )
+        }
+    }
+}
+
+private fun cloudUsageSummary(state: AccountState.SignedIn, s: AppStrings): String {
+    val usage = state.usage
+    return buildString {
+        append(s.format("sources.cloud.usage.today", usage.streamsUsed.toString(), usage.downloadsUsed.toString()))
+        if (state.plan == AccountPlan.MEMBER || usage.downloadQuotaBytes != null) {
+            append(" · ")
+            append(s.format("sources.cloud.usage.downloads_data", formatBytes(usage.downloadBytes)))
+        }
     }
 }
 
 @Composable
 private fun CloudProgressBlock(progress: CloudArchiveProgress) {
+    val s = LocalStrings.current
     val handled = progress.audioDownloaded + progress.audioFailed
     // While a cloud audio file is streaming, prefer its byte progress over the per-track count.
     val byteFraction = if (progress.audioBytesTotal > 0L) {
@@ -1403,7 +1588,7 @@ private fun CloudProgressBlock(progress: CloudArchiveProgress) {
         null
     }
     Text(
-        text = progress.message.ifBlank { progress.phase.ifBlank { "Syncing cloud archive…" } },
+        text = progress.message.ifBlank { progress.phase.ifBlank { s["sources.cloud.syncing_fallback"] } },
         style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
         color = MuifyColors.TextPrimary,
         maxLines = 2,
@@ -1444,20 +1629,36 @@ private fun CloudProgressBlock(progress: CloudArchiveProgress) {
         )
     }
     Spacer(Modifier.height(6.dp))
+    val details = buildList {
+        add(
+            s.format(
+                "sources.cloud.progress.counts",
+                s.plural(progress.artistsFetched, "common.count.artist.one", "common.count.artist.many"),
+                s.plural(progress.albumsFetched, "common.count.album.one", "common.count.album.many"),
+                s.plural(progress.tracksFetched, "common.count.track.one", "common.count.track.many"),
+            ),
+        )
+        if (progress.tracksAdded > 0 || progress.tracksUpdated > 0) {
+            add(s.format("sources.cloud.progress.added_updated", progress.tracksAdded, progress.tracksUpdated))
+        }
+        if (progress.audioTotal > 0) {
+            add(s.format("sources.cloud.progress.audio", progress.audioDownloaded, progress.audioTotal))
+            if (progress.audioFailed > 0) {
+                add(s.plural(progress.audioFailed, "common.count.failure.one", "common.count.failure.many"))
+            }
+        }
+        if (progress.audioBytesTotal > 0L) {
+            add(
+                s.format(
+                    "sources.cloud.progress.bytes",
+                    formatBytes(progress.audioBytesDownloaded),
+                    formatBytes(progress.audioBytesTotal),
+                ),
+            )
+        }
+    }
     Text(
-        text = buildString {
-            append("${progress.artistsFetched} artists · ${progress.albumsFetched} albums · ${progress.tracksFetched} tracks")
-            if (progress.tracksAdded > 0 || progress.tracksUpdated > 0) {
-                append(" · +${progress.tracksAdded} new, ${progress.tracksUpdated} updated")
-            }
-            if (progress.audioTotal > 0) {
-                append(" · audio ${progress.audioDownloaded}/${progress.audioTotal}")
-                if (progress.audioFailed > 0) append(" · ${progress.audioFailed} failed")
-            }
-            if (progress.audioBytesTotal > 0L) {
-                append(" · ${formatBytes(progress.audioBytesDownloaded)} / ${formatBytes(progress.audioBytesTotal)}")
-            }
-        },
+        text = details.joinToString(" · "),
         style = MuifyType.Caption,
         color = MuifyColors.TextSecondary,
         maxLines = 2,
@@ -1473,13 +1674,14 @@ private fun CloudLastRunBlock(
     lastSummary: String,
     lastError: String,
 ) {
+    val s = LocalStrings.current
     val summary = lastSummary.trim().ifBlank { progress.message.trim() }
-    val relative = relativeTime(lastSyncAt).replaceFirstChar { it.lowercaseChar() }
+    val relative = relativeTime(lastSyncAt, strings = s).replaceFirstChar { it.lowercaseChar() }
     val statusLine = when {
-        summary.isNotEmpty() && relative.isNotBlank() -> "Last sync $relative — $summary"
+        summary.isNotEmpty() && relative.isNotBlank() -> s.format("sources.last_sync", relative, summary)
         summary.isNotEmpty() -> summary
-        connected -> "Connected — syncs automatically while cloud downloads are enabled, or tap Sync now."
-        else -> "Not connected yet. Enter the cloud server URL and token, then tap Connect."
+        connected -> s["sources.cloud.last_connected_hint"]
+        else -> s["sources.cloud.last_not_connected_hint"]
     }
     Text(
         text = statusLine,
@@ -1503,12 +1705,13 @@ private fun CloudLastRunBlock(
 
 @Composable
 private fun CloudStatsBlock(stats: CloudStatsSnapshot, connected: Boolean) {
+    val s = LocalStrings.current
     if (stats.isEmpty) {
         Text(
             text = if (connected) {
-                "No archive statistics yet — tap Sync now to load completion and audio statistics."
+                s["sources.cloud.stats.empty_connected"]
             } else {
-                "No archive statistics yet. Connect to see cloud archive completion and audio progress."
+                s["sources.cloud.stats.empty_disconnected"]
             },
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
@@ -1518,41 +1721,75 @@ private fun CloudStatsBlock(stats: CloudStatsSnapshot, connected: Boolean) {
     val metadataPercent = stats.metadataPercent.coerceIn(0.0, 100.0)
     val audioPercent = stats.audioPercent
     Text(
-        text = ("Archive statistics" + if (!connected) " · last known" else "").uppercase(),
-        style = MuifyType.Overline,
+        text = (
+            if (connected) {
+                s["sources.cloud.stats.title"]
+            } else {
+                s["sources.cloud.stats.title_last_known"]
+            }
+            ).uppercase(),
+        style = MuifyType.Overline.copy(letterSpacing = if (s.isRtl) 0.sp else MuifyType.Overline.letterSpacing),
         color = MuifyColors.TextSecondary,
     )
     Spacer(Modifier.height(10.dp))
     CloudProgressSection(
-        label = "Metadata progress",
+        label = s["sources.cloud.stats.metadata_progress"],
         percent = metadataPercent,
-        detail = "${formatCount(stats.artistsMetadataDone.toLong())} of ${formatCount(stats.artistsTotal.toLong())} artists crawled",
+        detail = s.format(
+            "sources.cloud.stats.metadata_detail",
+            formatCount(stats.artistsMetadataDone.toLong()),
+            formatCount(stats.artistsTotal.toLong()),
+        ),
         color = MuifyColors.Info,
     )
     Spacer(Modifier.height(10.dp))
     CloudProgressSection(
-        label = "Audio progress",
+        label = s["sources.cloud.stats.audio_progress"],
         percent = audioPercent,
-        detail = "${formatCount(stats.tracksWithAudio.toLong())} of ${formatCount(stats.tracksTotal.toLong())} tracks with audio",
+        detail = s.format(
+            "sources.cloud.stats.audio_detail",
+            formatCount(stats.tracksWithAudio.toLong()),
+            formatCount(stats.tracksTotal.toLong()),
+        ),
         color = MuifyColors.Green,
     )
     Spacer(Modifier.height(12.dp))
     CloudStatRow(
-        label = "Artists",
-        value = "${formatCount(stats.artistsTotal.toLong())} · ${formatCount(stats.artistsMetadataDone.toLong())} metadata done",
+        label = s["sources.cloud.stats.artists"],
+        value = s.format(
+            "sources.cloud.stats.artists_value",
+            formatCount(stats.artistsTotal.toLong()),
+            formatCount(stats.artistsMetadataDone.toLong()),
+        ),
     )
-    CloudStatRow(label = "Albums", value = formatCount(stats.albumsTotal.toLong()))
+    CloudStatRow(label = s["sources.cloud.stats.albums"], value = formatCount(stats.albumsTotal.toLong()))
     CloudStatRow(
-        label = "Tracks",
-        value = "${formatCount(stats.tracksTotal.toLong())} · ${formatCount(stats.tracksWithAudio.toLong())} with audio",
+        label = s["sources.cloud.stats.tracks"],
+        value = s.format(
+            "sources.cloud.stats.tracks_value",
+            formatCount(stats.tracksTotal.toLong()),
+            formatCount(stats.tracksWithAudio.toLong()),
+        ),
     )
     CloudStatRow(
-        label = "Audio queue",
-        value = "${stats.tracksQueued} queued · ${stats.tracksDownloading} downloading · ${stats.tracksNeedsSource} needs source · ${stats.tracksFailed} failed",
+        label = s["sources.cloud.stats.audio_queue"],
+        value = s.format(
+            "sources.cloud.stats.audio_queue_value",
+            stats.tracksQueued,
+            stats.tracksDownloading,
+            stats.tracksNeedsSource,
+            stats.tracksFailed,
+        ),
     )
     CloudStatRow(
-        label = "Cloud storage",
-        value = "${formatBytes(stats.audioBytes)} audio · ${stats.jobsQueued} jobs queued · ${stats.jobsRunning} running · ${stats.jobsFailed} failed",
+        label = s["sources.cloud.stats.cloud_storage"],
+        value = s.format(
+            "sources.cloud.stats.cloud_storage_value",
+            formatBytes(stats.audioBytes),
+            stats.jobsQueued,
+            stats.jobsRunning,
+            stats.jobsFailed,
+        ),
     )
 }
 
@@ -1563,6 +1800,7 @@ private fun CloudProgressSection(
     detail: String,
     color: Color,
 ) {
+    val s = LocalStrings.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1574,7 +1812,7 @@ private fun CloudProgressSection(
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = "${cloudPercent(percent)}%",
+            text = s.format("sources.percent", cloudPercent(percent)),
             style = MuifyType.Caption.copy(fontWeight = FontWeight.SemiBold),
             color = color,
         )
@@ -1670,6 +1908,7 @@ private fun SourcesCard(
 
 @Composable
 private fun StatusPill(text: String, color: Color) {
+    val s = LocalStrings.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -1678,7 +1917,7 @@ private fun StatusPill(text: String, color: Color) {
     ) {
         Text(
             text = text,
-            style = MuifyType.Overline.copy(letterSpacing = 0.8.sp),
+            style = MuifyType.Overline.copy(letterSpacing = if (s.isRtl) 0.sp else 0.8.sp),
             color = color,
             maxLines = 1,
         )

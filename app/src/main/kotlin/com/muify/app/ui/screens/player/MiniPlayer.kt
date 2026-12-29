@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,6 +57,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -63,9 +65,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Track
 import com.muify.app.playback.PlaybackPosition
 import com.muify.app.playback.PlayerState
@@ -113,6 +117,8 @@ fun MiniPlayer(
 ) {
     if (currentTrack == null) return
 
+    val strings = LocalStrings.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val shape = RoundedCornerShape(8.dp)
     val seed = currentTrack.albumId ?: currentTrack.id
     val palette = rememberArtworkPalette(
@@ -151,7 +157,7 @@ fun MiniPlayer(
 
     val visual = MiniTrackVisual(
         trackId = currentTrack.id,
-        title = currentTrack.title.ifBlank { "Unknown track" },
+        title = currentTrack.title.ifBlank { strings["common.unknown_track"] },
         artist = currentTrack.artistLine,
         coverUrl = currentTrack.coverUrl,
         localCoverPath = currentTrack.localCoverPath,
@@ -174,18 +180,19 @@ fun MiniPlayer(
             .clip(shape)
             .background(gradientBrush)
             .semantics {
-                contentDescription = "Now playing"
+                contentDescription = strings["player.now_playing"]
                 role = Role.Button
-                onClick(label = "Expand player") {
+                onClick(label = strings["player.expand_player"]) {
                     onExpand()
                     true
                 }
             }
-            .pointerInput(skipThresholdPx, dismissThresholdPx) {
+            .pointerInput(skipThresholdPx, dismissThresholdPx, rtl) {
                 detectMiniPlayerGestures(
                     skipThresholdPx = skipThresholdPx,
                     dismissThresholdPx = dismissThresholdPx,
                     flingThresholdPx = flingThresholdPx,
+                    rtl = rtl,
                     onExpand = { latestOnExpand() },
                     onSkipNext = { latestOnSkipNext() },
                     onSkipPrevious = { latestOnSkipPrevious() },
@@ -212,13 +219,19 @@ fun MiniPlayer(
                         targetIndex = targetState.queueIndex,
                         targetQueueSize = targetState.queueSize,
                     ) > 0
+                    // RTL mirrors the physical slide: forward enters from the left.
+                    val slideSign = if (rtl) -1 else 1
                     val enter = fadeIn(tween(MINI_ARTWORK_ENTER_MS)) + slideInHorizontally(
                         animationSpec = tween(MINI_ARTWORK_ENTER_MS),
-                        initialOffsetX = { if (forward) artSlidePx else -artSlidePx },
+                        initialOffsetX = {
+                            (if (forward) artSlidePx else -artSlidePx) * slideSign
+                        },
                     )
                     val exit = fadeOut(tween(MINI_ARTWORK_EXIT_MS)) + slideOutHorizontally(
                         animationSpec = tween(MINI_ARTWORK_EXIT_MS),
-                        targetOffsetX = { if (forward) -artSlidePx else artSlidePx },
+                        targetOffsetX = {
+                            (if (forward) -artSlidePx else artSlidePx) * slideSign
+                        },
                     )
                     (enter togetherWith exit).using(SizeTransform(clip = false))
                 },
@@ -283,21 +296,27 @@ fun MiniPlayer(
                     )
                 }
             }
-            MiniSkipButton(
-                icon = Icons.Rounded.SkipPrevious,
-                contentDescription = "Previous track",
-                onClick = onSkipPrevious,
-            )
-            MiniPlayButton(
-                isPlaying = state.isPlaying,
-                isBuffering = state.isBuffering,
-                onClick = onTogglePlay,
-            )
-            MiniSkipButton(
-                icon = Icons.Rounded.SkipNext,
-                contentDescription = "Next track",
-                onClick = onSkipNext,
-            )
+            // Transport buttons keep the universal English order (previous, play, next)
+            // and the original arrow directions in Persian too.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MiniSkipButton(
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDescription = strings["player.prev_track"],
+                        onClick = onSkipPrevious,
+                    )
+                    MiniPlayButton(
+                        isPlaying = state.isPlaying,
+                        isBuffering = state.isBuffering,
+                        onClick = onTogglePlay,
+                    )
+                    MiniSkipButton(
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = strings["player.next_track"],
+                        onClick = onSkipNext,
+                    )
+                }
+            }
         }
         // Thin white progress lane pinned to the rounded bottom edge. It reads the 4 Hz position
         // stream inside the draw phase only: the 2dp lane does not need 60fps interpolation and
@@ -317,6 +336,7 @@ private fun MiniProgressLane(
     modifier: Modifier = Modifier,
 ) {
     val position = positionState.collectAsStateWithLifecycle()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Canvas(
         modifier = modifier
             .height(2.dp)
@@ -328,9 +348,12 @@ private fun MiniProgressLane(
             0f
         }
         if (fraction > 0f) {
+            val playedWidth = size.width * fraction
+            // Progress grows from the start edge: left in LTR, right in RTL.
             drawRect(
                 color = MuifyColors.TextPrimary,
-                size = Size(size.width * fraction, size.height),
+                topLeft = Offset(if (rtl) size.width - playedWidth else 0f, 0f),
+                size = Size(playedWidth, size.height),
             )
         }
     }
@@ -374,10 +397,11 @@ private fun MiniPlayButton(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     val description = when {
-        isBuffering -> "Buffering"
-        isPlaying -> "Pause"
-        else -> "Play"
+        isBuffering -> strings["player.buffering"]
+        isPlaying -> strings["common.pause"]
+        else -> strings["common.play"]
     }
     Box(
         modifier = modifier
@@ -421,6 +445,7 @@ private suspend fun PointerInputScope.detectMiniPlayerGestures(
     skipThresholdPx: Float,
     dismissThresholdPx: Float,
     flingThresholdPx: Float,
+    rtl: Boolean,
     onExpand: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -475,9 +500,11 @@ private suspend fun PointerInputScope.detectMiniPlayerGestures(
         if (dragging) {
             val recent = (SystemClock.uptimeMillis() - lastEventTime) <= 140L
             if (horizontal) {
-                if (totalX <= -skipThresholdPx) {
+                // Swipe direction is measured from the start edge, so RTL mirrors the drag.
+                val forwardDx = if (rtl) -totalX else totalX
+                if (forwardDx <= -skipThresholdPx) {
                     onSkipNext()
-                } else if (totalX >= skipThresholdPx) {
+                } else if (forwardDx >= skipThresholdPx) {
                     onSkipPrevious()
                 }
             } else if (vertical) {

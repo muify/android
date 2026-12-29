@@ -1,16 +1,29 @@
 package com.muify.app.ui.screens.home
 
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.Album
 import com.muify.app.model.AppData
 import com.muify.app.model.MuifyIds
 import com.muify.app.model.Playlist
 import com.muify.app.model.Track
 
-/** Content filter chips pinned under the greeting. */
-internal const val CHIP_ALL = "All"
-internal const val CHIP_MUSIC = "Music"
-internal const val CHIP_PLAYLISTS = "Playlists"
+/** Content filter chips pinned under the greeting. Values are stable ids; labels are localized. */
+internal const val CHIP_ALL = "all"
+internal const val CHIP_MUSIC = "music"
+internal const val CHIP_PLAYLISTS = "playlists"
 internal val HOME_CONTENT_CHIPS = listOf(CHIP_ALL, CHIP_MUSIC, CHIP_PLAYLISTS)
+
+/** Localized display label for a content filter chip id. */
+internal fun contentChipLabel(
+    chip: String,
+    strings: AppStrings = stringsFor(AppLanguage.DEFAULT),
+): String = when (chip) {
+    CHIP_MUSIC -> strings["home.chip.music"]
+    CHIP_PLAYLISTS -> strings["home.chip.playlists"]
+    else -> strings["home.chip.all"]
+}
 
 /** Genre shortcuts on the Internet Archive discover card; each opens Search prefilled. */
 internal val ARCHIVE_GENRES = listOf(
@@ -23,6 +36,25 @@ internal val ARCHIVE_GENRES = listOf(
     "Folk",
     "Rock",
 )
+
+/**
+ * Localized display label for an [ARCHIVE_GENRES] entry. The genre value itself stays the
+ * English search query so Internet Archive lookups keep matching.
+ */
+internal fun archiveGenreLabel(
+    genre: String,
+    strings: AppStrings = stringsFor(AppLanguage.DEFAULT),
+): String = when (genre) {
+    "Jazz" -> strings["home.genre.jazz"]
+    "Ambient" -> strings["home.genre.ambient"]
+    "Electronic" -> strings["home.genre.electronic"]
+    "Classical" -> strings["home.genre.classical"]
+    "Piano" -> strings["home.genre.piano"]
+    "Lo-fi" -> strings["home.genre.lofi"]
+    "Folk" -> strings["home.genre.folk"]
+    "Rock" -> strings["home.genre.rock"]
+    else -> genre
+}
 
 internal const val QUICK_ACCESS_SLOTS = 6
 internal const val DOWNLOADED_ALBUMS_LIMIT = 10
@@ -124,12 +156,12 @@ internal fun recentlyPlayedAlbums(
 }
 
 /**
- * Builds the home feed for [chip]:
- *  - "All": full feed.
- *  - "Music": only playlists/albums that contain playable audio (metadata-only shelves hidden,
- *    except the quick-access grid falls back to playlists when nothing is downloaded yet so it
- *    never renders empty).
- *  - "Playlists": playlists only; album shelves and the Archive card are hidden.
+ * Builds the home feed for [chip] ([CHIP_ALL], [CHIP_MUSIC] or [CHIP_PLAYLISTS]):
+ *  - [CHIP_ALL]: full feed.
+ *  - [CHIP_MUSIC]: only playlists/albums that contain playable audio (metadata-only shelves
+ *    hidden, except the quick-access grid falls back to playlists when nothing is downloaded
+ *    yet so it never renders empty).
+ *  - [CHIP_PLAYLISTS]: playlists only; album shelves and the Archive card are hidden.
  *
  * The quick-access grid always leads with Liked Songs, then pinned/recent playlists and
  * playable albums fill the remaining slots.

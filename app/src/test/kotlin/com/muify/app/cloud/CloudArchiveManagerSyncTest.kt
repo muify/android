@@ -452,8 +452,14 @@ class CloudArchiveManagerSyncTest {
             assertTrue(repo.data.value.tracks.any { it.cloudTrackId == secondTrackId })
 
             // Reload the persisted sidecar as a fresh launch would, then run sync #2.
+            // The bearer token is transient and never serialized; the secure store re-supplies it.
+            val runtimeToken = firstCloud.token
             repo.reloadFromSyncStateFile()
-            assertEquals(firstCloud, repo.data.value.cloud)
+            assertFalse(repo.syncStateFile.readText().contains(token))
+            assertEquals(firstCloud.copy(token = ""), repo.data.value.cloud)
+            assertEquals("", repo.data.value.cloud.token)
+            // Secure storage re-supplies the bearer token on a real launch.
+            repo.updateCloudState { it.copy(token = runtimeToken) }
 
             server.requests.clear()
             repo.mergeCalls = 0
@@ -598,7 +604,9 @@ class CloudArchiveManagerSyncTest {
         file.writeText(encodeSyncStateJson(json, original))
 
         val restarted = applySyncStateJson(json, AppData(tracks = listOf(localTrack())), file.readText())
-        assertEquals(saved, restarted.cloud)
+        // Token is transient and stripped from serialized state; everything else round-trips.
+        assertEquals(saved.copy(token = ""), restarted.cloud)
+        assertFalse(file.readText().contains(token))
         assertEquals(1, restarted.tracks.size)
     }
 

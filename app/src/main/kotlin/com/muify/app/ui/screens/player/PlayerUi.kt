@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,8 +65,11 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Track
 import com.muify.app.model.formatDuration
 import com.muify.app.playback.PlaybackPosition
@@ -223,9 +227,11 @@ internal fun TransportButton(
     active: Boolean = false,
     showActiveDot: Boolean = false,
     iconSize: Dp = 24.dp,
+    mirrorInRtl: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.9f else 1f,
         animationSpec = tween(durationMillis = 110),
@@ -254,7 +260,9 @@ internal fun TransportButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(iconSize),
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer { scaleX = if (mirrorInRtl && rtl) -1f else 1f },
         )
         if (active && showActiveDot) {
             Box(
@@ -300,6 +308,7 @@ internal fun HeartButton(
         )
     }
     val interactionSource = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     Box(
         modifier = modifier
             .size(48.dp)
@@ -314,7 +323,9 @@ internal fun HeartButton(
     ) {
         Icon(
             imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+            contentDescription = strings[
+                if (liked) "player.like_remove" else "player.like_add"
+            ],
             tint = if (liked) MuifyColors.Green else MuifyColors.TextPrimary,
             modifier = Modifier
                 .size(26.dp)
@@ -447,6 +458,8 @@ internal fun NowPlayingSeekSection(
     val position by positionState.collectAsStateWithLifecycle()
     val safeDuration = durationMs.coerceAtLeast(0L)
     val latestOnSeek by rememberUpdatedState(onSeek)
+    val strings = LocalStrings.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -490,15 +503,20 @@ internal fun NowPlayingSeekSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .pointerInput(safeDuration) {
+                .pointerInput(safeDuration, rtl) {
                     if (safeDuration <= 0L) return@pointerInput
                     val duration = safeDuration
+                    // Progress is measured from the start edge: left in LTR, right in RTL.
+                    fun fractionAt(x: Float, width: Float): Float {
+                        val raw = (x / width).coerceIn(0f, 1f)
+                        return if (rtl) 1f - raw else raw
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = true)
                         val width = this@pointerInput.size.width.toFloat()
                         if (width <= 0f) return@awaitEachGesture
                         down.consume()
-                        var targetFraction = (down.position.x / width).coerceIn(0f, 1f)
+                        var targetFraction = fractionAt(down.position.x, width)
                         dragFraction = targetFraction
                         dragging = true
                         var completed = false
@@ -506,13 +524,13 @@ internal fun NowPlayingSeekSection(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
-                                targetFraction = (change.position.x / width).coerceIn(0f, 1f)
+                                targetFraction = fractionAt(change.position.x, width)
                                 dragFraction = targetFraction
                                 change.consume()
                                 completed = true
                                 break
                             }
-                            targetFraction = (change.position.x / width).coerceIn(0f, 1f)
+                            targetFraction = fractionAt(change.position.x, width)
                             dragFraction = targetFraction
                             change.consume()
                         }
@@ -523,7 +541,7 @@ internal fun NowPlayingSeekSection(
                     }
                 }
                 .semantics {
-                    contentDescription = "Seek bar"
+                    contentDescription = strings["player.seek_bar"]
                     progressBarRangeInfo = ProgressBarRangeInfo(accessibilityFraction, 0f..1f)
                     setProgress { target ->
                         val targetMs = (target.coerceIn(0f, 1f) * safeDuration.toFloat()).toLong()
@@ -557,21 +575,28 @@ internal fun NowPlayingSeekSection(
                 cornerRadius = radius,
             )
             if (bufferedFraction > 0f) {
+                val bufferedWidth = fullWidth * bufferedFraction
                 drawRoundRect(
                     color = MuifyColors.ProgressBuffered,
-                    topLeft = Offset(0f, top),
-                    size = Size(fullWidth * bufferedFraction, trackHeight),
+                    topLeft = Offset(if (rtl) fullWidth - bufferedWidth else 0f, top),
+                    size = Size(bufferedWidth, trackHeight),
                     cornerRadius = radius,
                 )
             }
-            val rawFillEnd = fullWidth * fraction
-            val thumbX = rawFillEnd.coerceIn(thumbRadius, (fullWidth - thumbRadius).coerceAtLeast(thumbRadius))
-            val fillEnd = (if (dragging) thumbX else rawFillEnd).coerceIn(0f, fullWidth)
-            if (fillEnd > 0f) {
+            // Played fill grows from the start edge: left in LTR, right in RTL.
+            val rawFillWidth = fullWidth * fraction
+            val rawThumbX = if (rtl) fullWidth - rawFillWidth else rawFillWidth
+            val thumbX = rawThumbX.coerceIn(thumbRadius, (fullWidth - thumbRadius).coerceAtLeast(thumbRadius))
+            val fillWidth = (if (dragging) {
+                if (rtl) fullWidth - thumbX else thumbX
+            } else {
+                rawFillWidth
+            }).coerceIn(0f, fullWidth)
+            if (fillWidth > 0f) {
                 drawRoundRect(
                     color = Color.White,
-                    topLeft = Offset(0f, top),
-                    size = Size(fillEnd, trackHeight),
+                    topLeft = Offset(if (rtl) fullWidth - fillWidth else 0f, top),
+                    size = Size(fillWidth, trackHeight),
                     cornerRadius = radius,
                 )
             }
@@ -616,6 +641,7 @@ internal fun LyricsPill(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -638,7 +664,7 @@ internal fun LyricsPill(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Lyrics",
+                text = strings["player.lyrics"],
                 style = MuifyType.FeedLabel,
                 color = MuifyColors.TextPrimary,
                 maxLines = 1,
@@ -648,11 +674,11 @@ internal fun LyricsPill(
 }
 
 /** Opens the system share chooser with the "Listening to ..." blurb. */
-internal fun shareTrack(context: Context, track: Track): Boolean = runCatching {
-    val text = "Listening to ${track.title} by ${track.artistLine} on Muify"
+internal fun shareTrack(context: Context, track: Track, strings: AppStrings): Boolean = runCatching {
+    val text = strings.format("player.share_text", track.title, track.artistLine)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
     }
-    context.startActivity(Intent.createChooser(send, "Share track"))
+    context.startActivity(Intent.createChooser(send, strings["player.share_track"]))
 }.isSuccess

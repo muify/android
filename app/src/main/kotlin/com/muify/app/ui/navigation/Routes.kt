@@ -35,6 +35,9 @@ const val SETTINGS_SECTION_UPDATES = "updates"
 data class SettingsRoute(val section: String? = null)
 
 @Serializable
+data object AccountRoute
+
+@Serializable
 data object SourcesRoute
 
 @Serializable

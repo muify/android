@@ -3,6 +3,9 @@ package com.muify.app.telegram
 import com.muify.app.data.LibraryRepository
 import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LocalImportSource
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.MuifyIds
 import com.muify.app.model.SourceKind
 import com.muify.app.model.TelegramPendingFile
@@ -62,7 +65,10 @@ class TelegramSyncManager(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
+
     private val _progress = MutableStateFlow(TelegramSyncProgress())
     val progress: StateFlow<TelegramSyncProgress> = _progress.asStateFlow()
 
@@ -92,12 +98,12 @@ class TelegramSyncManager(
      */
     suspend fun connect(rawToken: String): Boolean {
         if (!TelegramToken.isValid(rawToken)) {
-            _messages.tryEmit(TelegramToken.invalidFormatMessage(rawToken))
+            _messages.tryEmit(TelegramToken.invalidFormatMessage(rawToken, strings))
             return false
         }
         val token = TelegramToken.normalize(rawToken) ?: return false
         if (running.get()) {
-            _messages.tryEmit("Wait for the current Telegram sync to finish before changing the token.")
+            _messages.tryEmit(strings["telegram.wait_for_sync_token"])
             return false
         }
         val startGeneration = generation.get()
@@ -125,7 +131,7 @@ class TelegramSyncManager(
             return false
         }
         if (generation.get() != startGeneration || running.get()) {
-            if (running.get()) _messages.tryEmit("Wait for the current Telegram sync to finish before changing the token.")
+            if (running.get()) _messages.tryEmit(strings["telegram.wait_for_sync_token"])
             return false
         }
         val connectGeneration = generation.incrementAndGet()
@@ -154,7 +160,7 @@ class TelegramSyncManager(
         // A previously unconfigured app had no poll job; start the sparse foreground backstop
         // now that a token exists (if monitoring has already begun and the app is visible).
         if (appForeground && monitoringStarted) startForegroundPolling()
-        _messages.tryEmit("Connected to ${botDisplayName(bot)}. Syncing Telegram files…")
+        _messages.tryEmit(strings.format("telegram.connected_sync", botDisplayName(bot)))
         return true
     }
 
@@ -166,20 +172,20 @@ class TelegramSyncManager(
     fun setServerUrl(rawUrl: String) {
         val normalized = TelegramServer.normalizeBaseUrl(rawUrl)
         if (normalized == null) {
-            _messages.tryEmit("Enter a valid http(s) Bot API server URL, for example http://192.168.1.10:8081.")
+            _messages.tryEmit(strings["telegram.invalid_server_url"])
             return
         }
         if (running.get()) {
-            _messages.tryEmit("Wait for the current Telegram sync to finish before changing the server.")
+            _messages.tryEmit(strings["telegram.wait_for_sync_server"])
             return
         }
         val current = repository.data.value.telegram
         if (current.apiBaseUrl == normalized) {
             _messages.tryEmit(
                 if (normalized.isBlank()) {
-                    "Already using the official Telegram Bot API (20 MB file limit)."
+                    strings["telegram.already_official_api"]
                 } else {
-                    "Already using local Bot API server $normalized."
+                    strings.format("telegram.already_local_api", normalized)
                 },
             )
             return
@@ -190,9 +196,9 @@ class TelegramSyncManager(
             }
             _messages.tryEmit(
                 if (normalized.isBlank()) {
-                    "Using the official Telegram Bot API (20 MB file limit)."
+                    strings["telegram.using_official_api"]
                 } else {
-                    "Using local Bot API server $normalized (up to 2 GB per file)."
+                    strings.format("telegram.using_local_api", normalized)
                 },
             )
             if (repository.data.value.telegram.token.isNotBlank() && !running.get()) {
@@ -299,11 +305,11 @@ class TelegramSyncManager(
         val token = repository.data.value.telegram.token
         val announceAlways = trigger == "manual" || trigger == "connect"
         if (token.isBlank()) {
-            if (trigger == "manual") _messages.tryEmit("Connect a Telegram bot token first.")
+            if (trigger == "manual") _messages.tryEmit(strings["telegram.connect_bot_first"])
             return
         }
         if (!running.compareAndSet(false, true)) {
-            if (announceAlways) _messages.tryEmit("Telegram sync is already running")
+            if (announceAlways) _messages.tryEmit(strings["telegram.sync_already_running"])
             return
         }
         val myGeneration = generation.get()
@@ -333,7 +339,7 @@ class TelegramSyncManager(
     fun disconnect() {
         val disconnectedToken = repository.data.value.telegram.token
         if (disconnectedToken.isBlank()) {
-            _messages.tryEmit("No Telegram bot is connected")
+            _messages.tryEmit(strings["telegram.not_connected"])
             return
         }
         val myGeneration = generation.incrementAndGet()
@@ -356,7 +362,7 @@ class TelegramSyncManager(
             }
             if (generation.get() == myGeneration) {
                 _progress.value = TelegramSyncProgress()
-                _messages.tryEmit("Telegram disconnected — synced songs stay in your library")
+                _messages.tryEmit(strings["telegram.disconnected"])
             }
         }
     }
@@ -364,7 +370,11 @@ class TelegramSyncManager(
     private suspend fun runSync(myGeneration: Long, token: String, trigger: String): TelegramSyncProgress {
         if (!isCurrent(myGeneration, token)) throw CancellationException("Telegram connection changed")
         updateProgress(myGeneration) {
-            TelegramSyncProgress(running = true, phase = "Checking bot", message = "Connecting to Telegram…")
+            TelegramSyncProgress(
+                running = true,
+                phase = strings["telegram.phase.checking_bot"],
+                message = strings["telegram.progress.connecting"],
+            )
         }
         val serverUrl = repository.data.value.telegram.apiBaseUrl
         val activeClient = client.forServer(serverUrl)
@@ -402,8 +412,8 @@ class TelegramSyncManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = "Downloading",
-                        message = "Retrying “${planned.provisionalName}”…",
+                        phase = strings["telegram.phase.downloading"],
+                        message = strings.format("telegram.progress.retrying", planned.provisionalName),
                         currentFile = planned.provisionalName,
                         chats = chatsActive,
                         found = found,
@@ -422,7 +432,7 @@ class TelegramSyncManager(
                     DownloadOutcome.FAILED -> {
                         failed++
                         errors += if (result.errorDetail.isNotBlank()) {
-                            "${planned.provisionalName}: ${result.errorDetail}"
+                            strings.format("telegram.error.file_detail", planned.provisionalName, result.errorDetail)
                         } else {
                             planned.provisionalName
                         }
@@ -431,12 +441,18 @@ class TelegramSyncManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = if (result.outcome == DownloadOutcome.IMPORTED) "Importing" else it.phase,
+                        phase = if (result.outcome == DownloadOutcome.IMPORTED) {
+                            strings["telegram.phase.importing"]
+                        } else {
+                            it.phase
+                        },
                         message = when (result.outcome) {
-                            DownloadOutcome.IMPORTED -> "Imported “${planned.provisionalName}”"
+                            DownloadOutcome.IMPORTED ->
+                                strings.format("telegram.progress.imported", planned.provisionalName)
                             DownloadOutcome.PENDING_LARGE ->
-                                "“${planned.provisionalName}” is above the 2 GB Bot API limit"
-                            DownloadOutcome.FAILED -> "Couldn't import “${planned.provisionalName}”"
+                                strings.format("telegram.progress.pending_over_limit", planned.provisionalName)
+                            DownloadOutcome.FAILED ->
+                                strings.format("telegram.progress.import_failed", planned.provisionalName)
                         },
                         currentFile = "",
                         chats = chatsActive,
@@ -482,8 +498,16 @@ class TelegramSyncManager(
             updateProgress(myGeneration) {
                 it.copy(
                     running = true,
-                    phase = if (batches == 0) "Reading updates" else "Reading more updates",
-                    message = if (batches == 0) "Checking for new Telegram files…" else "Checking more Telegram updates…",
+                    phase = if (batches == 0) {
+                        strings["telegram.phase.reading_updates"]
+                    } else {
+                        strings["telegram.phase.reading_more_updates"]
+                    },
+                    message = if (batches == 0) {
+                        strings["telegram.progress.checking_new"]
+                    } else {
+                        strings["telegram.progress.checking_more"]
+                    },
                     chats = chatsActive,
                     found = found,
                     imported = imported,
@@ -509,17 +533,33 @@ class TelegramSyncManager(
             updateProgress(myGeneration) {
                 it.copy(
                     running = true,
-                    phase = if (plan.downloads.isEmpty()) "Reading updates" else "Downloading",
+                    phase = if (plan.downloads.isEmpty()) {
+                        strings["telegram.phase.reading_updates"]
+                    } else {
+                        strings["telegram.phase.downloading"]
+                    },
                     message = when {
                         plan.downloads.isNotEmpty() ->
-                            "Downloading ${plan.downloads.size} ${if (plan.downloads.size == 1) "file" else "files"}…"
+                            strings.plural(
+                                plan.downloads.size,
+                                "telegram.progress.downloading_files.one",
+                                "telegram.progress.downloading_files.many",
+                            )
                         plan.pendingLarge.isNotEmpty() ->
                             if (localServer) {
-                                "${plan.pendingLarge.size} ${if (plan.pendingLarge.size == 1) "file" else "files"} above the 2 GB Bot API limit kept pending"
+                                strings.plural(
+                                    plan.pendingLarge.size,
+                                    "telegram.progress.pending_limit_local.one",
+                                    "telegram.progress.pending_limit_local.many",
+                                )
                             } else {
-                                "${plan.pendingLarge.size} ${if (plan.pendingLarge.size == 1) "file" else "files"} over 20 MB kept for a local Bot API server"
+                                strings.plural(
+                                    plan.pendingLarge.size,
+                                    "telegram.progress.pending_limit_cloud.one",
+                                    "telegram.progress.pending_limit_cloud.many",
+                                )
                             }
-                        else -> "Checking more Telegram updates…"
+                        else -> strings["telegram.progress.checking_more"]
                     },
                     chats = chatsActive,
                     found = found,
@@ -538,8 +578,8 @@ class TelegramSyncManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = "Downloading",
-                        message = "Downloading “$provisionalName”…",
+                        phase = strings["telegram.phase.downloading"],
+                        message = strings.format("telegram.progress.downloading_named", provisionalName),
                         currentFile = provisionalName,
                         chats = chatsActive,
                         found = found,
@@ -558,7 +598,7 @@ class TelegramSyncManager(
                     DownloadOutcome.FAILED -> {
                         failed++
                         errors += if (result.errorDetail.isNotBlank()) {
-                            "$provisionalName: ${result.errorDetail}"
+                            strings.format("telegram.error.file_detail", provisionalName, result.errorDetail)
                         } else {
                             provisionalName
                         }
@@ -567,16 +607,22 @@ class TelegramSyncManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = if (result.outcome == DownloadOutcome.IMPORTED) "Importing" else it.phase,
+                        phase = if (result.outcome == DownloadOutcome.IMPORTED) {
+                            strings["telegram.phase.importing"]
+                        } else {
+                            it.phase
+                        },
                         message = when (result.outcome) {
-                            DownloadOutcome.IMPORTED -> "Imported “$provisionalName”"
+                            DownloadOutcome.IMPORTED ->
+                                strings.format("telegram.progress.imported", provisionalName)
                             DownloadOutcome.PENDING_LARGE ->
                                 if (localServer) {
-                                    "“$provisionalName” is above the 2 GB Bot API limit"
+                                    strings.format("telegram.progress.pending_over_limit", provisionalName)
                                 } else {
-                                    "Kept “$provisionalName” pending — over 20 MB"
+                                    strings.format("telegram.progress.kept_over_20mb", provisionalName)
                                 }
-                            DownloadOutcome.FAILED -> "Couldn't import “$provisionalName”"
+                            DownloadOutcome.FAILED ->
+                                strings.format("telegram.progress.import_failed", provisionalName)
                         },
                         currentFile = "",
                         chats = chatsActive,
@@ -650,12 +696,16 @@ class TelegramSyncManager(
         unavailableAnnounced.set(false)
         val announce = trigger == "manual" || trigger == "connect" || imported > 0 || pendingLarge > 0 || failed > 0
         if (announce && generation.get() == myGeneration) {
-            val suffix = if (lastError.isNotBlank()) " · $lastError" else ""
-            _messages.tryEmit("$summary$suffix")
+            val text = if (lastError.isNotBlank()) {
+                strings.format("telegram.summary.with_error", summary, lastError)
+            } else {
+                summary
+            }
+            _messages.tryEmit(text)
         }
         return TelegramSyncProgress(
             running = false,
-            phase = "Done",
+            phase = strings["telegram.phase.done"],
             message = summary,
             chats = chatsActive,
             found = found,
@@ -684,8 +734,8 @@ class TelegramSyncManager(
         updateProgress(myGeneration) {
             it.copy(
                 running = true,
-                phase = "Downloading",
-                message = "Downloading “$provisionalName”…",
+                phase = strings["telegram.phase.downloading"],
+                message = strings.format("telegram.progress.downloading_named", provisionalName),
                 currentFile = provisionalName,
             )
         }
@@ -699,7 +749,7 @@ class TelegramSyncManager(
             } else {
                 val remotePath = remote.filePath?.trim().orEmpty()
                 if (remotePath.isBlank()) {
-                    result = DownloadResult(DownloadOutcome.FAILED, errorDetail = "Telegram didn't return a download path")
+                    result = DownloadResult(DownloadOutcome.FAILED, errorDetail = strings["telegram.error.no_download_path"])
                 } else {
                     val safeName = TelegramFileNames.safeDisplayName(planned.file, remotePath)
                     if (!tempDir.exists()) tempDir.mkdirs()
@@ -707,8 +757,8 @@ class TelegramSyncManager(
                     updateProgress(myGeneration) {
                         it.copy(
                             running = true,
-                            phase = "Downloading",
-                            message = "Downloading “$safeName”…",
+                            phase = strings["telegram.phase.downloading"],
+                            message = strings.format("telegram.progress.downloading_named", safeName),
                             currentFile = safeName,
                         )
                     }
@@ -717,8 +767,8 @@ class TelegramSyncManager(
                     updateProgress(myGeneration) {
                         it.copy(
                             running = true,
-                            phase = "Importing",
-                            message = "Importing “$safeName”…",
+                            phase = strings["telegram.phase.importing"],
+                            message = strings.format("telegram.progress.importing_named", safeName),
                             currentFile = safeName,
                         )
                     }
@@ -727,7 +777,7 @@ class TelegramSyncManager(
                         meta = LocalImportSource(
                             source = SourceKind.TELEGRAM,
                             sourceUrl = planned.messageLink,
-                            attribution = "Synced from Telegram “${planned.chatTitle}”",
+                            attribution = strings.format("telegram.attribution", planned.chatTitle),
                             playlistId = MuifyIds.TELEGRAM_PLAYLIST,
                             fallbackAlbum = "Telegram",
                         ),
@@ -735,7 +785,7 @@ class TelegramSyncManager(
                     result = if (importResult.tracks.isNotEmpty() && importResult.failedFiles.isEmpty()) {
                         DownloadResult(DownloadOutcome.IMPORTED, importedCount = importResult.tracks.size)
                     } else {
-                        DownloadResult(DownloadOutcome.FAILED, errorDetail = "couldn't read it as audio")
+                        DownloadResult(DownloadOutcome.FAILED, errorDetail = strings["telegram.error.not_audio"])
                     }
                 }
             }
@@ -770,7 +820,7 @@ class TelegramSyncManager(
                         if (generation.get() != myGeneration || current.token != token) return@updateTelegramState current
                         current.copy(
                             lastSyncAt = now(),
-                            lastSummary = "Sync didn't finish",
+                            lastSummary = strings["telegram.sync_didnt_finish"],
                             lastError = message,
                         )
                     }
@@ -795,8 +845,8 @@ class TelegramSyncManager(
         }
         return TelegramSyncProgress(
             running = false,
-            phase = "Error",
-            message = "Sync didn't finish",
+            phase = strings["telegram.phase.error"],
+            message = strings["telegram.sync_didnt_finish"],
             error = message,
         )
     }
@@ -821,17 +871,17 @@ class TelegramSyncManager(
 
     private fun botDisplayName(bot: TelegramBotInfo): String {
         val username = bot.username?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
-        return if (username != null) "@$username" else bot.firstName.trim().ifBlank { "your bot" }
+        return if (username != null) "@$username" else bot.firstName.trim().ifBlank { strings["telegram.your_bot"] }
     }
 
     private fun safeErrorMessage(error: Throwable): String = when (error) {
-        is TelegramApiException -> error.message?.takeIf { it.isNotBlank() } ?: "Telegram request failed."
-        else -> "Telegram sync failed. Check your connection and try again."
+        is TelegramApiException -> error.message?.takeIf { it.isNotBlank() } ?: strings["telegram.error.request_failed_period"]
+        else -> strings["telegram.error.sync_failed"]
     }
 
     private fun fileErrorMessage(error: Throwable): String = when (error) {
-        is TelegramApiException -> error.message?.takeIf { it.isNotBlank() } ?: "Telegram request failed"
-        else -> "couldn't download or read this file"
+        is TelegramApiException -> error.message?.takeIf { it.isNotBlank() } ?: strings["telegram.error.request_failed"]
+        else -> strings["telegram.error.download_or_read"]
     }
 
     private fun buildSummary(
@@ -842,7 +892,11 @@ class TelegramSyncManager(
         localServer: Boolean,
     ): String {
         val importedText = if (imported > 0) {
-            "Imported $imported ${if (imported == 1) "file" else "files"}"
+            strings.plural(
+                imported,
+                "telegram.summary.imported.one",
+                "telegram.summary.imported.many",
+            )
         } else {
             ""
         }
@@ -850,28 +904,38 @@ class TelegramSyncManager(
             if (pendingLarge > 0) {
                 add(
                     if (localServer) {
-                        "$pendingLarge above the 2 GB Bot API limit"
+                        strings.format("telegram.summary.pending_limit_local", pendingLarge)
                     } else {
-                        "$pendingLarge over 20 MB waiting — add a local Bot API server"
+                        strings.format("telegram.summary.pending_over_20mb", pendingLarge)
                     },
                 )
             }
-            if (failed > 0) add("$failed failed")
+            if (failed > 0) add(strings.format("telegram.summary.failed", failed))
         }
         val head = when {
-            importedText.isNotEmpty() && extras.isNotEmpty() -> "$importedText · ${extras.joinToString(" · ")}"
-            importedText.isNotEmpty() -> "$importedText to Telegram Files"
+            importedText.isNotEmpty() && extras.isNotEmpty() ->
+                strings.format("telegram.summary.imported_and_extras", importedText, extras.joinToString(" · "))
+            importedText.isNotEmpty() ->
+                strings.format("telegram.summary.imported_to_playlist", importedText)
             extras.isNotEmpty() -> extras.joinToString(" · ").replaceFirstChar { it.uppercaseChar() }
-            else -> "Up to date — no new audio"
+            else -> strings["telegram.summary.up_to_date"]
         }
-        return if (morePending) "$head · more updates pending — sync again" else head
+        return if (morePending) {
+            strings.format("telegram.summary.more_pending", head)
+        } else {
+            head
+        }
     }
 
     private fun summarizeErrors(errors: List<String>): String {
         val unique = errors.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (unique.isEmpty()) return ""
         val shown = unique.take(3).joinToString(" · ")
-        val text = if (unique.size > 3) "$shown · +${unique.size - 3} more" else shown
+        val text = if (unique.size > 3) {
+            strings.format("telegram.errors.more", shown, unique.size - 3)
+        } else {
+            shown
+        }
         return text.take(600)
     }
 

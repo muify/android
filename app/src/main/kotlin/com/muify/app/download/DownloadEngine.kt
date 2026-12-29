@@ -5,6 +5,9 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.muify.app.data.LibraryRepository
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.DownloadStatus
 import com.muify.app.model.DownloadTask
 import com.muify.app.model.Track
@@ -50,7 +53,9 @@ class DownloadEngine(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
@@ -321,7 +326,7 @@ class DownloadEngine(
                 val track = taskTracks[trackId]
                 val url = taskUrls[trackId]
                 if (track == null || url == null) {
-                    failAttemptIfCurrent(trackId, token, "Download information was lost. Try again.")
+                    failAttemptIfCurrent(trackId, token, strings["download_manager.info_lost"])
                     continue
                 }
                 try {
@@ -456,10 +461,10 @@ class DownloadEngine(
 
     private fun performDownload(track: Track, trackId: String, url: String, token: Long): DownloadResult {
         if (repository.data.value.settings.downloadOverWifiOnly && !isOnUnmeteredNetwork()) {
-            throw IOException("Downloads are paused on mobile data. Connect to Wi-Fi, or turn off Wi-Fi-only in Settings and tap retry.")
+            throw IOException(strings["download_manager.wifi_only"])
         }
         if (usableSpaceBytes() < MIN_FREE_START_BYTES) {
-            throw IOException("Not enough free storage. Free up at least 80 MB and tap retry.")
+            throw IOException(strings["download_manager.no_storage"])
         }
         val safeId = safeFileId(trackId)
         val tmp = File(repository.tmpDir(), "$safeId$PART_EXTENSION")
@@ -486,12 +491,12 @@ class DownloadEngine(
                         if (attempt == 0) return@use
                     }
                     if (!response.isSuccessful) {
-                        throw IOException("Server returned HTTP ${response.code}.")
+                        throw IOException(strings.format("download_manager.http_error", response.code))
                     }
-                    val body = response.body ?: throw IOException("The server sent an empty response.")
+                    val body = response.body ?: throw IOException(strings["download_manager.empty_response"])
                     val contentType = response.header("Content-Type").orEmpty().lowercase()
                     if (contentType.contains("text/html") || contentType.contains("application/json") || contentType.contains("text/plain")) {
-                        throw IOException("That link isn't an audio file.")
+                        throw IOException(strings["download_manager.not_audio"])
                     }
                     val append = response.code == 206 && offset > 0
                     val startOffset = if (append) offset else 0L
@@ -516,7 +521,7 @@ class DownloadEngine(
                                 if (written >= nextSpaceCheckAt) {
                                     nextSpaceCheckAt = written + SPACE_CHECK_INTERVAL_BYTES
                                     if (usableSpaceBytes() < MIN_FREE_DURING_BYTES) {
-                                        throw IOException("Storage filled up during download. Free up space and tap retry.")
+                                        throw IOException(strings["download_manager.storage_filled"])
                                     }
                                 }
                                 val nowNanos = System.nanoTime()
@@ -529,12 +534,12 @@ class DownloadEngine(
                         }
                     }
                     if (total > 0 && written < total) {
-                        throw IOException("The connection dropped before the download finished.")
+                        throw IOException(strings["download_manager.connection_dropped"])
                     }
                     if (!isAttemptRunning(trackId, token)) throw DownloadAbortedException()
                     if (written < MIN_AUDIO_BYTES) {
                         tmp.delete()
-                        throw IOException("The downloaded file was empty or too small to be audio.")
+                        throw IOException(strings["download_manager.too_small"])
                     }
                     val extension = audioExtension(url, contentType)
                     val dest = File(repository.audioDir(), "$safeId.$extension")
@@ -565,7 +570,7 @@ class DownloadEngine(
                 activeCalls.remove(trackId, call)
             }
         }
-        throw lastError ?: IOException("Download failed.")
+        throw lastError ?: IOException(strings["download_manager.failed"])
     }
 
     private fun usableSpaceBytes(): Long =
@@ -573,14 +578,19 @@ class DownloadEngine(
 
     private fun safeFileId(raw: String): String = raw.replace(UNSAFE_FILE_CHARS, "_")
 
-    private fun storageFailureMessage(message: String): String? = when {
-        message.contains("Not enough free storage", ignoreCase = true) ->
-            "Not enough free storage. Free up at least 80 MB and tap retry."
-        message.contains("Storage filled up", ignoreCase = true) ||
-            message.contains("ENOSPC", ignoreCase = true) ||
-            message.contains("No space left", ignoreCase = true) ->
-            "Storage filled up during download. Free up space and tap retry."
-        else -> null
+    private fun storageFailureMessage(message: String): String? {
+        val noStorage = strings["download_manager.no_storage"]
+        val storageFilled = strings["download_manager.storage_filled"]
+        return when {
+            message.contains("Not enough free storage", ignoreCase = true) || message == noStorage ->
+                noStorage
+            message.contains("Storage filled up", ignoreCase = true) ||
+                message.contains("ENOSPC", ignoreCase = true) ||
+                message.contains("No space left", ignoreCase = true) ||
+                message == storageFilled ->
+                storageFilled
+            else -> null
+        }
     }
 
     private fun audioExtension(url: String, contentType: String): String {
@@ -639,13 +649,13 @@ class DownloadEngine(
         return when {
             message.contains("storage", ignoreCase = true) -> message
             message.contains("ENOSPC", ignoreCase = true) || message.contains("No space left", ignoreCase = true) ->
-                "Storage filled up during download. Free up space and tap retry."
-            message.contains("timeout", ignoreCase = true) -> "The connection timed out. Tap retry to resume."
+                strings["download_manager.storage_filled"]
+            message.contains("timeout", ignoreCase = true) -> strings["download_manager.timed_out"]
             message.contains("resolve", ignoreCase = true) || message.contains("Failed to connect", ignoreCase = true) ->
-                "No internet connection. Tap retry when you're back online."
-            message.contains("HTTP 404") || message.contains("HTTP 410") -> "This track is no longer available at the source."
+                strings["download_manager.offline"]
+            message.contains("HTTP 404") || message.contains("HTTP 410") -> strings["download_manager.unavailable"]
             message.isNotBlank() -> message
-            else -> "Download failed. Check your connection and try again."
+            else -> strings["download_manager.failed_generic"]
         }
     }
 

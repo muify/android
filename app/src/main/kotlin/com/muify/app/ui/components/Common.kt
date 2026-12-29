@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,7 +53,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.ui.LocalOpenSearch
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
@@ -75,6 +78,13 @@ import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** Mirrors a directional glyph (chevrons, skip controls) horizontally when the UI is RTL. */
+@Composable
+fun Modifier.rtlMirror(): Modifier {
+    val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    return if (rtl) graphicsLayer { scaleX = -1f } else this
+}
+
 @Composable
 fun ScreenTopBar(
     title: String,
@@ -82,6 +92,7 @@ fun ScreenTopBar(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val strings = LocalStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -91,8 +102,8 @@ fun ScreenTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton48(
-            icon = Icons.Rounded.ArrowBackIosNew,
-            contentDescription = "Back",
+            icon = Icons.AutoMirrored.Rounded.ArrowBackIos,
+            contentDescription = strings["common.back"],
             onClick = onBack,
             iconSize = 20.dp,
         )
@@ -111,7 +122,7 @@ fun ScreenTopBar(
         if (openSearch != null) {
             IconButton48(
                 icon = Icons.Rounded.Search,
-                contentDescription = "Search",
+                contentDescription = strings["common.search"],
                 onClick = { openSearch(null) },
                 iconSize = 22.dp,
             )
@@ -254,12 +265,13 @@ fun EmptyState(
 
 @Composable
 fun ExplicitBadge(modifier: Modifier = Modifier) {
+    val strings = LocalStrings.current
     Box(
         modifier = modifier
             .size(14.dp)
             .clip(RoundedCornerShape(2.dp))
             .background(MuifyColors.TextSecondary)
-            .clearAndSetSemantics { this.contentDescription = "Explicit" },
+            .clearAndSetSemantics { this.contentDescription = strings["common.explicit"] },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -411,7 +423,7 @@ fun SheetHeader(
         if (onClose != null) {
             IconButton48(
                 icon = Icons.Rounded.Close,
-                contentDescription = "Close",
+                contentDescription = LocalStrings.current["common.close"],
                 onClick = onClose,
                 iconSize = 22.dp,
             )

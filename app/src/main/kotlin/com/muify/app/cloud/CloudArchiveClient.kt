@@ -85,6 +85,9 @@ data class CloudDownloadRequestDto(
     val artistId: String? = null,
     val albumId: String? = null,
     val trackId: String? = null,
+    val isrc: String? = null,
+    val durationMs: Long = 0L,
+    val artists: List<String> = emptyList(),
 )
 
 @Serializable
@@ -98,6 +101,9 @@ data class CloudDownloadRequestResultDto(
     val artistId: String? = null,
     val albumId: String? = null,
     val trackId: String? = null,
+    val audioAvailable: Boolean = false,
+    val reusedFrom: String? = null,
+    val canonicalTrackId: String? = null,
 )
 
 @Serializable
@@ -262,7 +268,8 @@ data class CloudTrackAudioDto(
     val error: String? = null,
 ) {
     val available: Boolean
-        get() = status.equals("available", ignoreCase = true) || !streamUrl.isNullOrBlank()
+        get() = status.equals("available", ignoreCase = true) ||
+            (status.isBlank() && !streamUrl.isNullOrBlank())
 }
 
 @Serializable
@@ -498,6 +505,9 @@ class CloudArchiveClient(
         artistId: String? = null,
         albumId: String? = null,
         trackId: String? = null,
+        isrc: String? = null,
+        durationMs: Long = 0L,
+        artists: List<String> = emptyList(),
     ): CloudDownloadRequestResultDto {
         val url = buildUrl(baseUrl, listOf("v1", "requests"))
         val payload = json.encodeToString(
@@ -510,6 +520,9 @@ class CloudArchiveClient(
                 artistId = artistId,
                 albumId = albumId,
                 trackId = trackId,
+                isrc = isrc?.trim()?.takeIf { it.isNotEmpty() },
+                durationMs = durationMs.coerceAtLeast(0L),
+                artists = artists.map { it.trim() }.filter { it.isNotEmpty() },
             ),
         )
         val request = requestBuilder(url, token)

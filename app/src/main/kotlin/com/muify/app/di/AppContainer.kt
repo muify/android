@@ -4,16 +4,26 @@ import android.content.Context
 import coil.Coil
 import coil.ImageLoader
 import com.muify.app.catalog.CatalogService
+import com.muify.app.cloud.AccountClient
+import com.muify.app.cloud.AccountDefaults
+import com.muify.app.cloud.AccountManager
+import com.muify.app.cloud.AndroidBrowserLauncher
+import com.muify.app.cloud.AndroidSecureTokenStore
 import com.muify.app.cloud.CloudArchiveClient
 import com.muify.app.cloud.CloudArchiveManager
+import com.muify.app.cloud.CloudTokenProvider
+import com.muify.app.cloud.CloudUrls
 import com.muify.app.cloud.LibraryCloudArchiveRepository
 import com.muify.app.cloud.LibraryCloudAudioImporter
+import com.muify.app.cloud.SecureTokenStore
 import com.muify.app.data.LibraryRepository
 import com.muify.app.data.LocalFileImporter
 import com.muify.app.data.LyricsRepository
 import com.muify.app.download.DownloadEngine
 import com.muify.app.download.LegalSourceResolver
 import com.muify.app.download.SmartDownloadManager
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.enrich.MuEnricher
 import com.muify.app.playback.PlaybackEngine
 import com.muify.app.provider.DeezerMetadataProvider
@@ -50,26 +60,84 @@ class AppContainer(context: Context) {
         .retryOnConnectionFailure(true)
         .build()
 
-    val repository: LibraryRepository = LibraryRepository(appContext, appScope)
+    val secureTokenStore: SecureTokenStore = AndroidSecureTokenStore(appContext)
+    val cloudTokens: CloudTokenProvider = CloudTokenProvider(secureTokenStore)
+    val repository: LibraryRepository = LibraryRepository(
+        context = appContext,
+        scope = appScope,
+        cloudTokens = cloudTokens,
+    )
+    private val stringsProvider: () -> AppStrings = {
+        stringsFor(repository.data.value.settings.language)
+    }
     val archive: InternetArchiveSource = InternetArchiveSource(httpClient)
-    val torrentSearch: TorrentSearchAggregator = TorrentSearchAggregator(httpClient)
-    val legalSourceResolver: LegalSourceResolver = LegalSourceResolver(archive)
-    val downloads: DownloadEngine = DownloadEngine(appContext, repository, httpClient, appScope)
-    val playback: PlaybackEngine = PlaybackEngine(appContext, repository, appScope)
-    val localImporter: LocalFileImporter = LocalFileImporter(appContext, repository)
-    val torrents: TorrentEngine = TorrentEngine(appContext, repository, localImporter, appScope)
-    val folderSync: FolderSyncManager = FolderSyncManager(appContext, repository, localImporter, appScope)
+    val torrentSearch: TorrentSearchAggregator = TorrentSearchAggregator(
+        httpClient,
+        stringsProvider = stringsProvider,
+    )
+    val legalSourceResolver: LegalSourceResolver = LegalSourceResolver(
+        archive,
+        stringsProvider = stringsProvider,
+    )
+    val downloads: DownloadEngine = DownloadEngine(
+        appContext,
+        repository,
+        httpClient,
+        appScope,
+        stringsProvider = stringsProvider,
+    )
+    val playback: PlaybackEngine = PlaybackEngine(
+        appContext,
+        repository,
+        appScope,
+        stringsProvider = stringsProvider,
+    )
+    val localImporter: LocalFileImporter = LocalFileImporter(
+        appContext,
+        repository,
+        stringsProvider = stringsProvider,
+    )
+    val torrents: TorrentEngine = TorrentEngine(
+        appContext,
+        repository,
+        localImporter,
+        appScope,
+        stringsProvider = stringsProvider,
+    )
+    val folderSync: FolderSyncManager = FolderSyncManager(
+        appContext,
+        repository,
+        localImporter,
+        appScope,
+        stringsProvider = stringsProvider,
+    )
     val telegramSync: TelegramSyncManager = TelegramSyncManager(
         repository = repository,
         localImporter = localImporter,
         client = TelegramBotClient(httpClient),
         scope = appScope,
+        stringsProvider = stringsProvider,
     )
     val cloudArchive: CloudArchiveManager = CloudArchiveManager(
         repository = LibraryCloudArchiveRepository(repository),
         localImporter = LibraryCloudAudioImporter(localImporter),
         client = CloudArchiveClient(httpClient),
         scope = appScope,
+        tokens = cloudTokens,
+        stringsProvider = stringsProvider,
+    )
+    val accountManager: AccountManager = AccountManager(
+        client = AccountClient(httpClient),
+        tokens = cloudTokens,
+        scope = appScope,
+        baseUrlProvider = {
+            repository.data.value.cloud.baseUrl.ifBlank { AccountDefaults.DEFAULT_BASE_URL }
+        },
+        saveBaseUrl = { url ->
+            repository.updateCloudState { it.copy(baseUrl = url) }
+        },
+        browser = AndroidBrowserLauncher(appContext),
+        stringsProvider = stringsProvider,
     )
     val smartDownloads: SmartDownloadManager = SmartDownloadManager(
         repository = repository,
@@ -79,9 +147,15 @@ class AppContainer(context: Context) {
         torrents = torrents,
         scope = appScope,
         cloudAudio = cloudArchive,
+        stringsProvider = stringsProvider,
     )
     val lyrics: LyricsRepository = LyricsRepository(httpClient)
-    val updates: UpdateManager = UpdateManager(appContext, httpClient, appScope)
+    val updates: UpdateManager = UpdateManager(
+        appContext,
+        httpClient,
+        appScope,
+        stringsProvider = stringsProvider,
+    )
 
     /**
      * MuProvider registry. The metadata providers (MusicBrainz, Wikipedia, Deezer metadata,
@@ -104,6 +178,7 @@ class AppContainer(context: Context) {
         registry = providerRegistry,
         client = httpClient,
         scope = appScope,
+        stringsProvider = stringsProvider,
     )
     val catalog: CatalogService = CatalogService(
         repository = repository,
@@ -113,6 +188,14 @@ class AppContainer(context: Context) {
 
     init {
         repository.initialize()
+        accountManager.onSessionChanged = { signedIn ->
+            if (signedIn) {
+                val configured = repository.data.value.cloud.baseUrl.ifBlank { AccountDefaults.DEFAULT_BASE_URL }
+                if (CloudUrls.normalizeBaseUrl(configured) != null) {
+                    cloudArchive.syncNow(trigger = "account")
+                }
+            }
+        }
         runCatching {
             Coil.setImageLoader(
                 ImageLoader.Builder(appContext)

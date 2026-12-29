@@ -1,5 +1,6 @@
 package com.muify.app.ui.components
 
+import com.muify.app.i18n.LocalStrings
 import android.os.SystemClock
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
@@ -86,6 +87,7 @@ fun UpdatePrompt(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val density = LocalDensity.current
     val distanceThresholdPx = with(density) { DismissDistance.toPx() }
     val flingThresholdPx = with(density) { DismissFlingSpeed.toPx() }
@@ -159,7 +161,7 @@ fun UpdatePrompt(
             }
             .semantics {
                 customActions = listOf(
-                    CustomAccessibilityAction("Dismiss update prompt") {
+                    CustomAccessibilityAction(strings["update_prompt.dismiss"]) {
                         currentOnDismiss()
                         true
                     },
@@ -189,7 +191,7 @@ fun UpdatePrompt(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Update available",
+                    text = strings["update_prompt.title"],
                     style = MuifyType.CardTitle,
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -197,7 +199,7 @@ fun UpdatePrompt(
                 )
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    text = "Muify $version is available",
+                    text = strings.format("update_prompt.detail", version),
                     style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = MuifyColors.TextSecondary,
                     maxLines = 1,
@@ -208,7 +210,7 @@ fun UpdatePrompt(
             UpdatePromptAction(onClick = onUpdate)
             IconButton48(
                 icon = Icons.Rounded.Close,
-                contentDescription = "Dismiss update prompt",
+                contentDescription = strings["update_prompt.dismiss"],
                 onClick = onDismiss,
                 tint = MuifyColors.TextSecondary,
                 iconSize = 20.dp,
@@ -223,6 +225,7 @@ private fun UpdatePromptAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource, pressedScale = 0.95f, label = "updatePromptActionPress")
     Box(
@@ -251,7 +254,7 @@ private fun UpdatePromptAction(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Update",
+                text = strings["update_prompt.update"],
                 style = MuifyType.Button.copy(fontSize = 13.sp, letterSpacing = 0.2.sp),
                 color = MuifyColors.Black,
                 maxLines = 1,

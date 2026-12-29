@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muify.app.download.DownloadControlsState
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.DownloadStatus
 import com.muify.app.model.DownloadTask
 import com.muify.app.torrent.TorrentTaskStatus
@@ -93,6 +94,7 @@ fun DownloadsScreen(
     val importing by vm.importing.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val context = LocalContext.current
+    val s = LocalStrings.current
 
     var summary by remember { mutableStateOf<StorageSummary?>(null) }
     var deviceStorage by remember { mutableStateOf<DeviceStorageInfo?>(null) }
@@ -129,7 +131,7 @@ fun DownloadsScreen(
             .fillMaxSize()
             .background(MuifyColors.Base),
     ) {
-        ScreenTopBar(title = "Downloads", onBack = onBack)
+        ScreenTopBar(title = s["downloads.title"], onBack = onBack)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -167,18 +169,18 @@ fun DownloadsScreen(
                 item(key = "empty") {
                     EmptyState(
                         icon = Icons.Rounded.DownloadForOffline,
-                        title = "No downloads yet",
-                        subtitle = "Download Creative Commons music from the Internet Archive or add your own files. Downloads stay private on this device.",
-                        primaryLabel = "Find music",
+                        title = s["downloads.empty.title"],
+                        subtitle = s["downloads.empty.subtitle"],
+                        primaryLabel = s["downloads.find_music"],
                         onPrimary = onOpenSearch,
-                        secondaryLabel = "Add music",
+                        secondaryLabel = s["downloads.add_music"],
                         onSecondary = { overlays.addMusicOpen = true },
                     )
                 }
             }
 
             if (activeTasks.isNotEmpty()) {
-                item(key = "active-label") { SectionLabel("DOWNLOADING") }
+                item(key = "active-label") { SectionLabel(s["downloads.section.downloading"]) }
                 items(items = activeTasks, key = { "active-${it.trackId}" }) { task ->
                     ActiveDownloadRow(
                         task = task,
@@ -190,8 +192,8 @@ fun DownloadsScreen(
             if (pausedTasks.isNotEmpty()) {
                 item(key = "paused-header") {
                     SectionHeaderRow(
-                        label = "PAUSED",
-                        actionLabel = "Resume all",
+                        label = s["common.paused"],
+                        actionLabel = s["downloads.resume_all"],
                         onAction = { vm.resumeAllDownloads() },
                     )
                 }
@@ -207,8 +209,8 @@ fun DownloadsScreen(
             if (failedTasks.isNotEmpty()) {
                 item(key = "failed-header") {
                     SectionHeaderRow(
-                        label = "FAILED",
-                        actionLabel = "Retry all",
+                        label = s["common.failed"],
+                        actionLabel = s["downloads.retry_all"],
                         onAction = { vm.retryAllFailedDownloads() },
                     )
                 }
@@ -224,8 +226,8 @@ fun DownloadsScreen(
             if (completedTasks.isNotEmpty()) {
                 item(key = "completed-header") {
                     SectionHeaderRow(
-                        label = "RECENTLY DOWNLOADED",
-                        actionLabel = "Clear",
+                        label = s["downloads.section.recently_downloaded"],
+                        actionLabel = s["common.clear"],
                         onAction = { vm.clearFinishedDownloads() },
                     )
                 }
@@ -236,7 +238,7 @@ fun DownloadsScreen(
                             vm.activateTrack(
                                 track = track,
                                 contextTracks = playableTracks,
-                                contextName = "Downloads",
+                                contextName = s["downloads.title"],
                                 contextId = "downloaded",
                             )
                         }
@@ -253,7 +255,7 @@ fun DownloadsScreen(
 
             item(key = "footer") {
                 Text(
-                    text = "Downloads run while Muify is open. Pause all keeps partial HTTP and torrent files and pauses smart downloads; Resume all continues paused work. Stop all cancels active and paused downloads — finished and failed items stay listed until removed.",
+                    text = s["downloads.footer"],
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(top = 24.dp),
@@ -271,9 +273,10 @@ private fun DownloadsQueueControlsCard(
     onResumeAll: () -> Unit,
     onStopAll: () -> Unit,
 ) {
+    val s = LocalStrings.current
     SettingsCard {
         Text(
-            text = "DOWNLOAD QUEUE",
+            text = s["downloads.queue.title"].uppercase(),
             style = MuifyType.Overline,
             color = MuifyColors.TextSecondary,
             modifier = Modifier.semantics { heading() },
@@ -281,10 +284,12 @@ private fun DownloadsQueueControlsCard(
         Spacer(Modifier.height(4.dp))
         val summary = when {
             controls.activeCount > 0 && controls.pausedCount > 0 ->
-                "${controls.activeCount} active • ${controls.pausedCount} paused"
-            controls.activeCount > 0 -> "${controls.activeCount} active"
-            controls.pausedCount > 0 -> "${controls.pausedCount} paused"
-            else -> "Nothing downloading"
+                s.format("downloads.queue.summary_active_paused", controls.activeCount, controls.pausedCount)
+            controls.activeCount > 0 ->
+                s.format("downloads.queue.summary_active", controls.activeCount)
+            controls.pausedCount > 0 ->
+                s.format("downloads.queue.summary_paused", controls.pausedCount)
+            else -> s["downloads.queue.nothing"]
         }
         Text(
             text = summary,
@@ -293,7 +298,7 @@ private fun DownloadsQueueControlsCard(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Pause all keeps partial files and pauses HTTP, torrent and smart downloads. Resume all continues them. Stop all cancels active and paused downloads.",
+            text = s["downloads.queue.description"],
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )
@@ -304,20 +309,20 @@ private fun DownloadsQueueControlsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MuifyPillButton(
-                text = "Pause all",
+                text = s["downloads.pause_all"],
                 onClick = onPauseAll,
                 enabled = controls.canPauseAll,
                 filled = false,
             )
             if (controls.canResumeAll) {
                 MuifyPillButton(
-                    text = "Resume all",
+                    text = s["downloads.resume_all"],
                     onClick = onResumeAll,
                     enabled = true,
                 )
             }
             MuifyTextButton(
-                text = "Stop all",
+                text = s["downloads.stop_all"],
                 onClick = onStopAll,
                 enabled = controls.canStopAll,
                 color = MuifyColors.Error,
@@ -333,16 +338,17 @@ private fun DownloadsStorageCard(
     onAddMusic: () -> Unit,
     onFindMusic: () -> Unit,
 ) {
+    val s = LocalStrings.current
     SettingsCard {
         Text(
-            text = "ON THIS DEVICE",
+            text = s["downloads.storage.title"].uppercase(),
             style = MuifyType.Overline,
             color = MuifyColors.TextSecondary,
         )
         Spacer(Modifier.height(6.dp))
         if (summary == null) {
             Text(
-                text = "Reading storage…",
+                text = s["downloads.storage.reading"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(vertical = 6.dp),
@@ -356,7 +362,7 @@ private fun DownloadsStorageCard(
                     modifier = Modifier.alignByBaseline(),
                 )
                 Text(
-                    text = " used",
+                    text = s["downloads.storage.used"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier
@@ -366,7 +372,13 @@ private fun DownloadsStorageCard(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "${summary.downloadedTracks} of ${summary.totalTracks} tracks downloaded · Audio ${formatBytes(summary.audioBytes)} · Artwork ${formatBytes(summary.coverBytes)}",
+                text = s.format(
+                    "downloads.storage.summary",
+                    summary.downloadedTracks,
+                    summary.totalTracks,
+                    formatBytes(summary.audioBytes),
+                    formatBytes(summary.coverBytes),
+                ),
                 style = MuifyType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
                 color = MuifyColors.TextSecondary,
             )
@@ -375,14 +387,18 @@ private fun DownloadsStorageCard(
         if (storage != null && storage.isAvailable) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "${formatBytes(storage.freeBytes)} free of ${formatBytes(storage.totalBytes)} on this device",
+                text = s.format(
+                    "downloads.storage.free_space",
+                    formatBytes(storage.freeBytes),
+                    formatBytes(storage.totalBytes),
+                ),
                 style = MuifyType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
                 color = MuifyColors.TextSecondary,
             )
             if (storage.freeBytes < LOW_STORAGE_WARN_BYTES) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Low storage — downloads need at least 80 MB free.",
+                    text = s["downloads.storage.low_warning"],
                     style = MuifyType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = MuifyColors.Warning,
                 )
@@ -390,7 +406,7 @@ private fun DownloadsStorageCard(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Downloads and imports are stored in Muify's private app storage and stay on this phone. Partial downloads resume on retry.",
+            text = s["downloads.storage.privacy_note"],
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )
@@ -399,8 +415,8 @@ private fun DownloadsStorageCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MuifyPillButton(text = "Add music", onClick = onAddMusic)
-            MuifyTextButton(text = "Find music", onClick = onFindMusic)
+            MuifyPillButton(text = s["downloads.add_music"], onClick = onAddMusic)
+            MuifyTextButton(text = s["downloads.find_music"], onClick = onFindMusic)
         }
     }
 }
@@ -413,38 +429,40 @@ private fun DownloadsTorrentsCard(
     total: Int,
     onOpen: () -> Unit,
 ) {
+    val s = LocalStrings.current
     SettingsCard {
         Text(
-            text = "TORRENTS",
+            text = s["downloads.torrents.title"].uppercase(),
             style = MuifyType.Overline,
             color = MuifyColors.TextSecondary,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = when {
-                total == 0 -> "No torrent downloads yet"
-                active > 0 -> "$active downloading" + if (paused > 0) " · $paused paused" else ""
-                paused > 0 -> "$paused paused · $completed completed"
-                else -> "$completed completed"
+                total == 0 -> s["downloads.torrents.empty"]
+                active > 0 -> s.format("downloads.torrents.active", active) +
+                    if (paused > 0) " · " + s.format("downloads.torrents.paused", paused) else ""
+                paused > 0 -> s.format("downloads.torrents.paused_completed", paused, completed)
+                else -> s.format("downloads.torrents.completed", completed)
             },
             style = MuifyType.RowTitle,
             color = MuifyColors.TextPrimary,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Torrent search results, magnet links and .torrent downloads. Audio files are imported into Local Files when complete.",
+            text = s["downloads.torrents.description"],
             style = MuifyType.Caption,
             color = MuifyColors.TextSecondary,
         )
         Spacer(Modifier.height(12.dp))
-        MuifyPillButton(text = "Open torrent downloads", onClick = onOpen)
+        MuifyPillButton(text = s["downloads.torrents.open"], onClick = onOpen)
     }
 }
 
 @Composable
 private fun SectionLabel(text: String) {
     Text(
-        text = text,
+        text = text.uppercase(),
         style = MuifyType.Overline,
         color = MuifyColors.TextSecondary,
         modifier = Modifier
@@ -467,7 +485,7 @@ private fun SectionHeaderRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = label,
+            text = label.uppercase(),
             style = MuifyType.Overline,
             color = MuifyColors.TextSecondary,
             modifier = Modifier
@@ -503,6 +521,7 @@ private fun ActiveDownloadRow(
     task: DownloadTask,
     onCancel: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -561,7 +580,11 @@ private fun ActiveDownloadRow(
                     gapSize = 0.dp,
                 )
                 Spacer(Modifier.height(5.dp))
-                val statusLabel = if (task.status == DownloadStatus.QUEUED) "Queued" else "Downloading…"
+                val statusLabel = if (task.status == DownloadStatus.QUEUED) {
+                    s["common.queued"]
+                } else {
+                    s["common.downloading"]
+                }
                 Text(
                     text = "$statusLabel • ${task.sourceLabel}",
                     style = MuifyType.Caption,
@@ -574,7 +597,7 @@ private fun ActiveDownloadRow(
         Spacer(Modifier.width(4.dp))
         IconButton48(
             icon = Icons.Rounded.Close,
-            contentDescription = "Cancel download",
+            contentDescription = s["downloads.action.cancel"],
             onClick = onCancel,
         )
     }
@@ -586,6 +609,7 @@ private fun PausedDownloadRow(
     onResume: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -613,7 +637,7 @@ private fun PausedDownloadRow(
             Spacer(Modifier.height(4.dp))
             val progressText = task.progress?.let { "${(it.coerceIn(0f, 1f) * 100f).roundToInt()}% • " }.orEmpty()
             Text(
-                text = "Paused • $progressText${task.sourceLabel}",
+                text = "${s["common.paused"]} • $progressText${task.sourceLabel}",
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -623,13 +647,13 @@ private fun PausedDownloadRow(
         Spacer(Modifier.width(4.dp))
         IconButton48(
             icon = Icons.Rounded.PlayArrow,
-            contentDescription = "Resume download",
+            contentDescription = s["downloads.action.resume"],
             onClick = onResume,
             tint = MuifyColors.Green,
         )
         IconButton48(
             icon = Icons.Rounded.Close,
-            contentDescription = "Remove paused download",
+            contentDescription = s["downloads.action.remove_paused"],
             onClick = onRemove,
         )
     }
@@ -641,6 +665,7 @@ private fun FailedDownloadRow(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val isCancelled = task.status == DownloadStatus.CANCELLED
     Row(
         modifier = Modifier
@@ -666,9 +691,9 @@ private fun FailedDownloadRow(
             )
             Spacer(Modifier.height(4.dp))
             val errorText = when {
-                isCancelled -> "Cancelled"
+                isCancelled -> s["downloads.cancelled"]
                 !task.error.isNullOrBlank() -> task.error.orEmpty()
-                else -> "Download failed"
+                else -> s["downloads.failed"]
             }
             Text(
                 text = errorText,
@@ -682,12 +707,12 @@ private fun FailedDownloadRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton48(
                 icon = Icons.Rounded.Refresh,
-                contentDescription = "Retry",
+                contentDescription = s["common.retry"],
                 onClick = onRetry,
             )
             IconButton48(
                 icon = Icons.Rounded.Close,
-                contentDescription = "Dismiss",
+                contentDescription = s["common.dismiss"],
                 onClick = onDismiss,
             )
         }
@@ -700,6 +725,7 @@ private fun CompletedDownloadRow(
     onClick: (() -> Unit)?,
     onRemove: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     val clickModifier = if (onClick != null) {
         Modifier.clickable(
@@ -753,7 +779,7 @@ private fun CompletedDownloadRow(
         Spacer(Modifier.width(4.dp))
         IconButton48(
             icon = Icons.Rounded.Close,
-            contentDescription = "Remove from list",
+            contentDescription = s["downloads.action.remove_from_list"],
             onClick = onRemove,
         )
     }

@@ -3,6 +3,7 @@ package com.muify.app.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.AudioFormat
 import android.media.MediaFormat
 import android.os.Build
@@ -33,6 +34,9 @@ import androidx.media3.session.MediaSessionService
 import com.muify.app.MainActivity
 import com.muify.app.MuifyApplication
 import com.muify.app.R
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.stringsFor
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,12 +101,27 @@ class PlaybackService : MediaSessionService() {
         val player = buildPlayer(initialMode)
         currentMode = initialMode
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+        val language = AppLanguage.normalize(container.repository.data.value.settings.language)
+        val notificationContext = localizedContext(language)
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(notificationContext)
             .setChannelId(PLAYBACK_CHANNEL_ID)
             .setChannelName(R.string.playback_channel)
             .setNotificationId(PLAYBACK_NOTIFICATION_ID)
             .build()
         setMediaNotificationProvider(notificationProvider)
+        // Pre-create/update the playback channel with the stored-language name (covers devices
+        // where the channel already existed from an earlier English build).
+        val channelName = stringsFor(language)["service.playback.channel_name"]
+        runCatching {
+            val manager = getSystemService(android.app.NotificationManager::class.java)
+            manager?.createNotificationChannel(
+                android.app.NotificationChannel(
+                    PLAYBACK_CHANNEL_ID,
+                    channelName,
+                    android.app.NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
 
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -120,6 +139,14 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             container.playback.audioMode.collect { mode -> applyAudioMode(mode) }
         }
+    }
+
+    /** Context whose resources resolve `R.string.playback_channel` in the stored UI language. */
+    private fun localizedContext(language: String): Context {
+        val locale = Locale.forLanguageTag(AppLanguage.normalize(language))
+        val config = Configuration(resources.configuration)
+        config.setLocale(locale)
+        return createConfigurationContext(config)
     }
 
     private fun buildPlayer(mode: PlaybackAudioMode): ExoPlayer =

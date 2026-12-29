@@ -32,7 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
@@ -59,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Album
 import com.muify.app.model.Playlist
 import com.muify.app.model.Track
@@ -74,10 +76,10 @@ import com.muify.app.ui.components.PlaylistCover
 import com.muify.app.ui.components.rememberSeedGradient
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
-import com.muify.app.ui.util.formatCount
 import com.muify.app.ui.util.formatLongDuration
 import com.muify.app.ui.util.formatTrackCount
 import com.muify.app.ui.util.initialsOf
+import com.muify.app.ui.util.playlistDisplayName
 
 // ---------------------------------------------------------------------------------------------
 // Shared tokens & label helpers
@@ -100,26 +102,39 @@ internal fun detailHeroBrush(palette: List<Color>): Brush {
 }
 
 /** "42 songs, 2 hr 34 min" — duration is omitted when no track carries one. */
-internal fun detailTrackStatsLabel(trackCount: Int, totalDurationMs: Long): String =
+internal fun detailTrackStatsLabel(
+    trackCount: Int,
+    totalDurationMs: Long,
+    strings: AppStrings,
+): String =
     if (totalDurationMs > 0L) {
-        "${formatTrackCount(trackCount)}, ${formatLongDuration(totalDurationMs)}"
+        "${formatTrackCount(trackCount, strings)}, ${formatLongDuration(totalDurationMs, strings)}"
     } else {
-        formatTrackCount(trackCount)
+        formatTrackCount(trackCount, strings)
     }
 
 /** "2024 • 12 songs, 44 min" (year omitted when unknown). */
-internal fun detailAlbumMetaLabel(year: Int?, trackCount: Int, totalDurationMs: Long): String {
-    val counts = detailTrackStatsLabel(trackCount, totalDurationMs)
+internal fun detailAlbumMetaLabel(
+    year: Int?,
+    trackCount: Int,
+    totalDurationMs: Long,
+    strings: AppStrings,
+): String {
+    val counts = detailTrackStatsLabel(trackCount, totalDurationMs, strings)
     return if (year != null && year > 0) "$year • $counts" else counts
 }
 
 /** "Album • 2024" for album cover cards. */
-internal fun detailAlbumCardSubtitle(album: Album): String =
-    if (album.year != null && album.year > 0) "Album • ${album.year}" else "Album"
+internal fun detailAlbumCardSubtitle(album: Album, strings: AppStrings): String =
+    if (album.year != null && album.year > 0) {
+        strings.format("detail.album_with_year", album.year)
+    } else {
+        strings["common.album"]
+    }
 
 /** "1 album" / "3 albums". */
-internal fun detailAlbumCountLabel(albumCount: Int): String =
-    if (albumCount == 1) "1 album" else "${formatCount(albumCount.coerceAtLeast(0).toLong())} albums"
+internal fun detailAlbumCountLabel(albumCount: Int, strings: AppStrings): String =
+    strings.plural(albumCount.coerceAtLeast(0).toLong(), "common.count.album.one", "common.count.album.many")
 
 // ---------------------------------------------------------------------------------------------
 // Collapsing pinned top bar
@@ -136,9 +151,10 @@ internal fun DetailTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onMore: (() -> Unit)? = null,
-    moreContentDescription: String = "More options",
+    moreContentDescription: String? = null,
     moreIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.MoreHoriz,
 ) {
+    val strings = LocalStrings.current
     val barColor by animateColorAsState(
         targetValue = if (scrolled) MuifyColors.Base else Color.Transparent,
         animationSpec = tween(durationMillis = 200),
@@ -153,8 +169,8 @@ internal fun DetailTopBar(
             .padding(horizontal = 8.dp),
     ) {
         IconButton48(
-            icon = Icons.Rounded.ArrowBackIosNew,
-            contentDescription = "Back",
+            icon = Icons.AutoMirrored.Rounded.ArrowBackIos,
+            contentDescription = strings["common.back"],
             onClick = onBack,
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -189,7 +205,7 @@ internal fun DetailTopBar(
                 if (openSearch != null) {
                     IconButton48(
                         icon = Icons.Rounded.Search,
-                        contentDescription = "Search",
+                        contentDescription = strings["common.search"],
                         onClick = { openSearch(null) },
                         iconSize = 22.dp,
                     )
@@ -197,7 +213,7 @@ internal fun DetailTopBar(
                 if (onMore != null) {
                     IconButton48(
                         icon = moreIcon,
-                        contentDescription = moreContentDescription,
+                        contentDescription = moreContentDescription ?: strings["common.more_options"],
                         onClick = onMore,
                         iconSize = 24.dp,
                     )
@@ -307,6 +323,7 @@ internal fun DetailExpandableDescription(
     collapsedMaxLines: Int = 3,
 ) {
     if (text.isBlank()) return
+    val strings = LocalStrings.current
     var expanded by remember(text) { mutableStateOf(false) }
     var overflows by remember(text) { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -340,7 +357,7 @@ internal fun DetailExpandableDescription(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = if (expanded) "…less" else "…more",
+                    text = if (expanded) strings["detail.less"] else strings["detail.more"],
                     style = MuifyType.BodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -353,9 +370,10 @@ internal fun DetailExpandableDescription(
 /** 20dp gradient avatar followed by "Made by {owner}" (13sp SemiBold white). */
 @Composable
 internal fun DetailByline(owner: String, modifier: Modifier = Modifier) {
-    val name = owner.ifBlank { "You" }
+    val strings = LocalStrings.current
+    val name = owner.ifBlank { strings["common.you"] }
     val avatarColors = rememberSeedGradient(name)
-    val initials = remember(name) { initialsOf(name).ifBlank { "Y" } }
+    val initials = remember(name) { initialsOf(name).ifBlank { strings["common.you"].firstOrNull()?.uppercase() ?: "Y" } }
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -380,7 +398,7 @@ internal fun DetailByline(owner: String, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = "Made by $name",
+            text = strings.format("detail.made_by", name),
             style = DetailMetaStyle.copy(fontWeight = FontWeight.SemiBold),
             color = MuifyColors.TextPrimary,
             maxLines = 1,
@@ -402,8 +420,9 @@ internal fun DetailActionsRow(
     modifier: Modifier = Modifier,
     shuffleActive: Boolean = false,
     onDownload: (() -> Unit)? = null,
-    downloadContentDescription: String = "Download all",
+    downloadContentDescription: String? = null,
 ) {
+    val strings = LocalStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -418,7 +437,7 @@ internal fun DetailActionsRow(
         )
         CircleOutlineButton(
             icon = Icons.Rounded.Shuffle,
-            contentDescription = "Shuffle",
+            contentDescription = strings["common.shuffle"],
             onClick = onShuffle,
             active = shuffleActive,
             showActiveDot = shuffleActive,
@@ -426,7 +445,7 @@ internal fun DetailActionsRow(
         if (onDownload != null) {
             CircleOutlineButton(
                 icon = Icons.Rounded.DownloadForOffline,
-                contentDescription = downloadContentDescription,
+                contentDescription = downloadContentDescription ?: strings["detail.download_all"],
                 onClick = onDownload,
             )
         }
@@ -458,11 +477,12 @@ internal fun DetailAlbumCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val coverUrl = if (album.coverIsLocal) null else album.coverUrl
     val localPath = if (album.coverIsLocal) album.coverUrl else null
     CoverCard(
         title = album.title,
-        subtitle = detailAlbumCardSubtitle(album),
+        subtitle = detailAlbumCardSubtitle(album, strings),
         onClick = onClick,
         modifier = modifier,
         size = 140.dp,
@@ -488,9 +508,10 @@ internal fun DetailPlaylistCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     CoverCard(
-        title = playlist.name,
-        subtitle = "Playlist • ${playlist.owner.ifBlank { "You" }}",
+        title = playlistDisplayName(playlist, strings),
+        subtitle = strings.format("detail.playlist_by", playlist.owner.ifBlank { strings["common.you"] }),
         onClick = onClick,
         modifier = modifier,
         size = 140.dp,

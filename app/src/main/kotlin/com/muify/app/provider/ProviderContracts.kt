@@ -2,6 +2,7 @@ package com.muify.app.provider
 
 import com.muify.app.data.LyricsRepository
 import com.muify.app.data.LyricsResult
+import com.muify.app.i18n.AppStrings
 import com.muify.app.model.AlbumProfile
 import com.muify.app.model.ArtistProfile
 import com.muify.app.model.Track
@@ -48,6 +49,23 @@ data class ProviderDescriptor(
     val priority: Int = 100,
     val experimental: Boolean = false,
 )
+
+/**
+ * Returns a copy of this descriptor with its user-facing name, description and legal note
+ * replaced by localized copy when available, falling back to the original English strings.
+ * Descriptor identity and behavior fields are left untouched.
+ */
+fun ProviderDescriptor.localized(strings: AppStrings): ProviderDescriptor {
+    fun pick(suffix: String, original: String): String {
+        val key = "provider.$id.$suffix"
+        return if (strings.has(key)) strings[key] else original
+    }
+    return copy(
+        name = pick("name", name),
+        description = pick("description", description),
+        legalNote = pick("legal_note", legalNote),
+    )
+}
 
 data class ProviderHealth(
     val ok: Boolean,

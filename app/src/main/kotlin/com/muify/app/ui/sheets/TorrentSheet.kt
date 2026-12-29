@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.torrent.TorrentFileEntry
 import com.muify.app.torrent.TorrentPreview
 import com.muify.app.torrent.TorrentQuality
@@ -85,6 +86,7 @@ fun TorrentSheet(
     onPickTorrentFile: () -> Unit,
     initialQuery: String? = null,
 ) {
+    val s = LocalStrings.current
     val previewState by vm.torrentPreview.collectAsStateWithLifecycle()
     val searchState by vm.torrentSearch.collectAsStateWithLifecycle()
     val tasks by vm.torrents.collectAsStateWithLifecycle()
@@ -111,9 +113,9 @@ fun TorrentSheet(
                 .imePadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SheetHeader(title = "Torrent search & downloads", onClose = close)
+            SheetHeader(title = s["torrent.title"], onClose = close)
             Text(
-                text = "Search Torrents-CSV, BT4G, Knaben and The Pirate Bay for music, ranked with Hi-Res and lossless releases first. You can also add any .torrent file, .torrent URL or magnet link. Muify selects audio files only and imports them into Local Files.",
+                text = s["torrent.intro"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -122,7 +124,7 @@ fun TorrentSheet(
             MuifyTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "Artist, album or track — e.g. Kai Engel FLAC",
+                placeholder = s["torrent.search.placeholder"],
                 modifier = Modifier.padding(horizontal = 16.dp),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Text,
@@ -142,7 +144,7 @@ fun TorrentSheet(
             ) {
                 if (searchState.hasSearched || searchQuery.isNotBlank()) {
                     MuifyTextButton(
-                        text = "Clear",
+                        text = s["common.clear"],
                         onClick = {
                             searchQuery = ""
                             vm.clearTorrentSearch()
@@ -151,7 +153,7 @@ fun TorrentSheet(
                     )
                 }
                 MuifyPillButton(
-                    text = if (searchState.searching) "Searching…" else "Search torrents",
+                    text = if (searchState.searching) s["torrent.search.searching"] else s["torrent.search.action"],
                     onClick = { vm.searchTorrents(searchQuery) },
                     enabled = searchQuery.isNotBlank() && !searchState.searching,
                     leadingIcon = Icons.Rounded.Search,
@@ -163,7 +165,7 @@ fun TorrentSheet(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "OR ADD A TORRENT DIRECTLY",
+                text = s["torrent.add_directly"],
                 style = MuifyType.Overline,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
@@ -177,7 +179,7 @@ fun TorrentSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MuifyPillButton(
-                    text = "Choose .torrent",
+                    text = s["torrent.choose_file"],
                     onClick = {
                         vm.clearTorrentPreview()
                         onPickTorrentFile()
@@ -185,7 +187,7 @@ fun TorrentSheet(
                     leadingIcon = Icons.Rounded.FolderOpen,
                 )
                 MuifyTextButton(
-                    text = if (showLinkInput) "Hide link field" else "Magnet / URL",
+                    text = if (showLinkInput) s["torrent.hide_link"] else s["torrent.magnet_url"],
                     onClick = {
                         showLinkInput = !showLinkInput
                         if (!showLinkInput) vm.clearTorrentPreview()
@@ -197,7 +199,7 @@ fun TorrentSheet(
                 MuifyTextField(
                     value = linkValue,
                     onValueChange = { linkValue = it },
-                    placeholder = "magnet:?xt=urn:btih:… or https://archive.org/…_archive.torrent",
+                    placeholder = s["torrent.link.placeholder"],
                     modifier = Modifier.padding(horizontal = 16.dp),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
@@ -215,7 +217,7 @@ fun TorrentSheet(
                     horizontalArrangement = Arrangement.End,
                 ) {
                     MuifyPillButton(
-                        text = if (previewState.loading) "Reading…" else "Check link",
+                        text = if (previewState.loading) s["torrent.link.reading"] else s["torrent.link.check"],
                         onClick = { vm.previewTorrentInput(linkValue) },
                         enabled = linkValue.isNotBlank() && !previewState.loading,
                         filled = false,
@@ -237,7 +239,7 @@ fun TorrentSheet(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "Reading torrent details…",
+                        text = s["torrent.reading_details"],
                         style = MuifyType.BodySmall,
                         color = MuifyColors.TextSecondary,
                     )
@@ -272,7 +274,7 @@ fun TorrentSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "YOUR TORRENTS",
+                    text = s["torrent.your_torrents"],
                     style = MuifyType.Overline,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier
@@ -280,7 +282,7 @@ fun TorrentSheet(
                         .semantics { heading() },
                 )
                 if (tasks.any { !it.isActive && it.status != TorrentTaskStatus.PAUSED }) {
-                    MuifyTextButton(text = "Clear finished", onClick = { vm.clearFinishedTorrentTasks() })
+                    MuifyTextButton(text = s["torrent.clear_finished"], onClick = { vm.clearFinishedTorrentTasks() })
                 }
             }
             if (tasks.isNotEmpty() && (activeTorrents > 0 || pausedTorrents > 0)) {
@@ -291,10 +293,10 @@ fun TorrentSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = buildString {
-                            append("$activeTorrents active")
-                            if (pausedTorrents > 0) append(" • $pausedTorrents paused")
-                        },
+                        text = buildList {
+                            add(s.format("torrent.active_count", activeTorrents))
+                            if (pausedTorrents > 0) add(s.format("torrent.paused_count", pausedTorrents))
+                        }.joinToString(" • "),
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                     )
@@ -304,19 +306,19 @@ fun TorrentSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         MuifyTextButton(
-                            text = "Pause all",
+                            text = s["torrent.pause_all"],
                             onClick = { vm.pauseAllTorrents() },
                             enabled = activeTorrents > 0,
                         )
                         if (pausedTorrents > 0) {
                             MuifyTextButton(
-                                text = "Resume all",
+                                text = s["torrent.resume_all"],
                                 onClick = { vm.resumeAllTorrents() },
                                 enabled = true,
                             )
                         }
                         MuifyTextButton(
-                            text = "Stop all",
+                            text = s["torrent.stop_all"],
                             onClick = { vm.stopAllTorrents() },
                             enabled = activeTorrents > 0 || pausedTorrents > 0,
                             color = MuifyColors.Error,
@@ -326,7 +328,7 @@ fun TorrentSheet(
             }
             if (tasks.isEmpty()) {
                 Text(
-                    text = "No torrent downloads yet. Add a .torrent file, an Internet Archive torrent URL, or a magnet link above. Completed audio appears in Local Files and in your Library.",
+                    text = s["torrent.empty"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -360,7 +362,7 @@ fun TorrentSheet(
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "BitTorrent shares pieces with other peers while downloading. Muify limits selection to audio files, pauses when you cancel, and never starts at boot. Search results come from third-party public indexes (Torrents-CSV, BT4G, Knaben and The Pirate Bay); Muify doesn't host or bundle any catalogue.",
+                text = s["torrent.disclaimer"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -387,6 +389,7 @@ private fun TorrentPreviewCard(
     onClear: () -> Unit,
 ) {
     var selected by remember(preview) { mutableStateOf(TorrentUtils.defaultSelection(preview.files)) }
+    val s = LocalStrings.current
     val audioFiles = preview.audioFiles
     val selectedFiles = preview.files.filter { it.index in selected }
     val selectedBytes = selectedFiles.sumOf { it.sizeBytes }
@@ -410,17 +413,22 @@ private fun TorrentPreviewCard(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            MuifyTextButton(text = "Clear", onClick = onClear)
+            MuifyTextButton(text = s["common.clear"], onClick = onClear)
         }
         Spacer(Modifier.height(2.dp))
         val meta = buildList {
             if (preview.metadataAvailable) {
-                add("$selectedCount of ${audioFiles.size} audio ${if (audioFiles.size == 1) "file" else "files"}")
+                val countKey = if (audioFiles.size == 1) "torrent.preview.selected_audio.one" else "torrent.preview.selected_audio.many"
+                add(s.format(countKey, selectedCount, audioFiles.size))
                 add(formatBytes(selectedBytes))
-                if (preview.files.size > audioFiles.size) add("${preview.files.size - audioFiles.size} non-audio ignored")
+                val ignoredCount = preview.files.size - audioFiles.size
+                if (ignoredCount > 0) {
+                    val ignoredKey = if (ignoredCount == 1) "torrent.preview.non_audio_ignored.one" else "torrent.preview.non_audio_ignored.many"
+                    add(s.format(ignoredKey, ignoredCount))
+                }
             } else {
-                add("Magnet link")
-                add("Files appear after torrent details load")
+                add(s["torrent.preview.magnet_link"])
+                add(s["torrent.preview.files_later"])
             }
             if (preview.sourceKind == TorrentSourceKind.TORRENT_URL) add(preview.suggestedOrigin)
             else if (fileName != null) add(fileName)
@@ -433,7 +441,7 @@ private fun TorrentPreviewCard(
         if (preview.licenseLabel.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Licence: ${preview.licenseLabel}" + (preview.attribution?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                text = s.format("torrent.preview.licence", preview.licenseLabel) + (preview.attribution?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
                 style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = MuifyColors.TextSecondary,
                 maxLines = 2,
@@ -445,13 +453,13 @@ private fun TorrentPreviewCard(
             Spacer(Modifier.height(10.dp))
             if (audioFiles.isEmpty()) {
                 Text(
-                    text = "This torrent doesn't contain any supported audio files (MP3, M4A, FLAC, OGG/Opus, WAV, WebM).",
+                    text = s["torrent.preview.no_audio"],
                     style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = MuifyColors.Warning,
                 )
             } else {
                 Text(
-                    text = "SELECT AUDIO FILES",
+                    text = s["torrent.preview.select_audio"],
                     style = MuifyType.Overline,
                     color = MuifyColors.TextSecondary,
                 )
@@ -468,7 +476,7 @@ private fun TorrentPreviewCard(
                 }
                 if (audioFiles.size > MAX_PREVIEW_FILES) {
                     Text(
-                        text = "+${audioFiles.size - MAX_PREVIEW_FILES} more audio files (all are selectable by default)",
+                        text = s.format("torrent.preview.more_audio", audioFiles.size - MAX_PREVIEW_FILES),
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp),
@@ -478,7 +486,7 @@ private fun TorrentPreviewCard(
         } else {
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Muify will fetch the file list first, select every audio file automatically, and ignore non-audio files. You can adjust the selection below while it downloads.",
+                text = s["torrent.preview.fetch_first"],
                 style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                 color = MuifyColors.TextSecondary,
             )
@@ -496,9 +504,14 @@ private fun TorrentPreviewCard(
         Spacer(Modifier.height(6.dp))
         val canStart = if (preview.metadataAvailable) selectedCount > 0 && audioFiles.isNotEmpty() else true
         val buttonText = if (preview.metadataAvailable) {
-            if (selectedCount == 0) "Select audio files" else "Download $selectedCount audio ${if (selectedCount == 1) "file" else "files"} · ${formatBytes(selectedBytes)}"
+            if (selectedCount == 0) {
+                s["torrent.action.select_audio"]
+            } else {
+                val key = if (selectedCount == 1) "torrent.action.download_audio.one" else "torrent.action.download_audio.many"
+                s.format(key, selectedCount, formatBytes(selectedBytes))
+            }
         } else {
-            "Fetch details and download audio"
+            s["torrent.action.fetch_download"]
         }
         MuifyPillButton(
             text = buttonText,
@@ -515,6 +528,7 @@ private fun TorrentSearchResultsBlock(
     state: TorrentSearchState,
     onDownload: (TorrentSearchHit) -> Unit,
 ) {
+    val s = LocalStrings.current
     if (state.searching) {
         Row(
             modifier = Modifier
@@ -529,7 +543,7 @@ private fun TorrentSearchResultsBlock(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "Searching 4 music indexes — ranking lossless first…",
+                text = s["torrent.search.scanning"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
             )
@@ -546,7 +560,7 @@ private fun TorrentSearchResultsBlock(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (state.hits.isEmpty()) "SEARCH RESULTS" else "SEARCH RESULTS · ${state.hits.size}",
+                text = if (state.hits.isEmpty()) s["torrent.search.results"] else s.format("torrent.search.results_count", state.hits.size),
                 style = MuifyType.Overline,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier
@@ -554,14 +568,15 @@ private fun TorrentSearchResultsBlock(
                     .semantics { heading() },
             )
             Text(
-                text = if (state.hits.isEmpty()) "No matches" else "Quality-ranked",
+                text = if (state.hits.isEmpty()) s["torrent.search.no_matches"] else s["torrent.search.quality_ranked"],
                 style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 14.sp),
                 color = MuifyColors.TextSecondary,
             )
         }
         if (state.hits.isEmpty()) {
             Text(
-                text = "No torrents found for “${state.query}”. Try a simpler artist/album name, or add a .torrent or magnet below.${if (state.errors.isNotEmpty()) " Some sources were unavailable." else ""}",
+                text = s.format("torrent.search.no_results", state.query) +
+                    if (state.errors.isNotEmpty()) s["torrent.search.some_unavailable"] else "",
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
             )
@@ -571,7 +586,7 @@ private fun TorrentSearchResultsBlock(
             }
             if (state.hits.size > MAX_SEARCH_RESULTS) {
                 Text(
-                    text = "+${state.hits.size - MAX_SEARCH_RESULTS} more results — add FLAC, 24bit or the album name to narrow it down.",
+                    text = s.format("torrent.search.more_results", state.hits.size - MAX_SEARCH_RESULTS),
                     style = MuifyType.Caption,
                     color = MuifyColors.TextSecondary,
                 )
@@ -579,7 +594,7 @@ private fun TorrentSearchResultsBlock(
         }
         if (state.errors.isNotEmpty() && state.hits.isNotEmpty()) {
             Text(
-                text = "Some sources were unavailable: ${state.errors.joinToString("; ")}",
+                text = s.format("torrent.search.errors_prefix", state.errors.joinToString("; ")),
                 style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
                 color = MuifyColors.TextSecondary,
             )
@@ -598,6 +613,7 @@ private fun TorrentSearchHitCard(
     hit: TorrentSearchHit,
     onDownload: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -619,7 +635,7 @@ private fun TorrentSearchHitCard(
             val seeders = hit.seeders
             if (seeders != null) {
                 Text(
-                    text = if (seeders > 0) "$seeders seeding" else "no seeders",
+                    text = if (seeders > 0) s.format("torrent.hit.seeding", seeders) else s["torrent.hit.no_seeders"],
                     style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 14.sp),
                     color = if (seeders > 0) MuifyColors.Green else MuifyColors.Warning,
                     maxLines = 1,
@@ -637,8 +653,8 @@ private fun TorrentSearchHitCard(
         Spacer(Modifier.height(4.dp))
         val meta = buildList {
             if (hit.sizeBytes > 0L) add(formatBytes(hit.sizeBytes))
-            hit.leechers?.takeIf { it > 0 }?.let { add("$it leeching") }
-            if (hit.providerId == "torrents_csv") add("seeder count")
+            hit.leechers?.takeIf { it > 0 }?.let { add(s.format("torrent.hit.leeching", it)) }
+            if (hit.providerId == "torrents_csv") add(s["torrent.hit.seeder_count"])
         }.joinToString(" • ")
         if (meta.isNotEmpty()) {
             Text(
@@ -655,7 +671,7 @@ private fun TorrentSearchHitCard(
             horizontalArrangement = Arrangement.End,
         ) {
             MuifyPillButton(
-                text = "Download",
+                text = s["common.download"],
                 onClick = onDownload,
                 filled = false,
                 leadingIcon = Icons.Rounded.Download,
@@ -666,12 +682,21 @@ private fun TorrentSearchHitCard(
 
 @Composable
 private fun QualityPill(quality: TorrentQuality) {
+    val s = LocalStrings.current
     val tint = when (quality) {
         TorrentQuality.HI_RES -> MuifyColors.Green
         TorrentQuality.LOSSLESS -> MuifyColors.Green
         TorrentQuality.HIGH -> MuifyColors.Info
         TorrentQuality.MP3 -> MuifyColors.TextSecondary
         TorrentQuality.OTHER, TorrentQuality.UNKNOWN -> MuifyColors.TextSecondary
+    }
+    val label = when (quality) {
+        TorrentQuality.HI_RES -> s["torrent.quality.hi_res"]
+        TorrentQuality.LOSSLESS -> s["torrent.quality.lossless"]
+        TorrentQuality.HIGH -> s["torrent.quality.high"]
+        TorrentQuality.MP3 -> s["torrent.quality.mp3"]
+        TorrentQuality.OTHER -> s["torrent.quality.other"]
+        TorrentQuality.UNKNOWN -> s["torrent.quality.unknown"]
     }
     Box(
         modifier = Modifier
@@ -680,7 +705,7 @@ private fun QualityPill(quality: TorrentQuality) {
             .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
         Text(
-            text = quality.label.uppercase(),
+            text = label.uppercase(),
             style = MuifyType.Overline.copy(fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 0.6.sp),
             color = tint,
             maxLines = 1,
@@ -699,6 +724,7 @@ private fun TorrentTaskCard(
     onSelectionChange: (Set<Int>) -> Unit,
 ) {
     var expanded by remember(task.id) { mutableStateOf(false) }
+    val s = LocalStrings.current
     val percent = (task.progress * 100f).roundToInt().coerceIn(0, 100)
     val activeProgress = task.status == TorrentTaskStatus.DOWNLOADING ||
         task.status == TorrentTaskStatus.CHECKING ||
@@ -722,27 +748,47 @@ private fun TorrentTaskCard(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(3.dp))
+        val percentLabel = s.format("torrent.status.percent", percent)
         val statusLine = when (task.status) {
-            TorrentTaskStatus.FETCHING_METADATA -> "Fetching torrent details…"
-            TorrentTaskStatus.CHECKING -> "Checking files… $percent%"
-            TorrentTaskStatus.DOWNLOADING -> buildString {
-                append(percent).append('%')
-                if (task.totalBytes > 0L) append(" · ").append(formatBytes(task.downloadedBytes.coerceAtMost(task.totalBytes))).append(" of ").append(formatBytes(task.totalBytes))
-                if (task.downloadRate > 0L) append(" · ").append(formatBytes(task.downloadRate)).append("/s")
-                if (task.numPeers > 0) append(" · ").append(task.numPeers).append(if (task.numPeers == 1) " peer" else " peers")
-            }
-            TorrentTaskStatus.PAUSED -> "Paused · $percent% · ${task.selectedAudioFiles.size} audio ${if (task.selectedAudioFiles.size == 1) "file" else "files"}"
-            TorrentTaskStatus.IMPORTING -> "Adding audio to your library…"
+            TorrentTaskStatus.FETCHING_METADATA -> s["torrent.status.fetching"]
+            TorrentTaskStatus.CHECKING -> s.format("torrent.status.checking", percent)
+            TorrentTaskStatus.DOWNLOADING -> buildList {
+                add(percentLabel)
+                if (task.totalBytes > 0L) {
+                    add(
+                        s.format(
+                            "torrent.status.downloaded_of",
+                            formatBytes(task.downloadedBytes.coerceAtMost(task.totalBytes)),
+                            formatBytes(task.totalBytes),
+                        ),
+                    )
+                }
+                if (task.downloadRate > 0L) add(s.format("torrent.status.rate", formatBytes(task.downloadRate)))
+                if (task.numPeers > 0) {
+                    add(s.plural(task.numPeers.toLong(), "torrent.status.peers.one", "torrent.status.peers.many"))
+                }
+            }.joinToString(" · ")
+            TorrentTaskStatus.PAUSED -> listOf(
+                s["common.paused"],
+                percentLabel,
+                s.plural(task.selectedAudioFiles.size.toLong(), "torrent.audio_count.one", "torrent.audio_count.many"),
+            ).joinToString(" · ")
+            TorrentTaskStatus.IMPORTING -> s["torrent.status.importing"]
             TorrentTaskStatus.COMPLETED -> when {
                 task.importedCount > 0 && task.failedFiles.isNotEmpty() ->
-                    "Imported ${task.importedCount} of ${task.selectedAudioFiles.size} files · ${task.failedFiles.size} couldn't be read"
+                    s.format(
+                        "torrent.status.imported_partial",
+                        task.importedCount,
+                        task.selectedAudioFiles.size,
+                        task.failedFiles.size,
+                    )
                 task.importedCount > 0 ->
-                    "Added ${task.importedCount} ${if (task.importedCount == 1) "track" else "tracks"} to your library"
-                task.failedFiles.isNotEmpty() -> "The downloaded files couldn't be read as audio"
-                else -> "Complete — already in your library"
+                    s.plural(task.importedCount.toLong(), "torrent.status.added.one", "torrent.status.added.many")
+                task.failedFiles.isNotEmpty() -> s["torrent.status.unreadable"]
+                else -> s["torrent.status.complete_in_library"]
             }
-            TorrentTaskStatus.FAILED -> task.error?.takeIf { it.isNotBlank() } ?: "Torrent download failed"
-            TorrentTaskStatus.CANCELLED -> "Cancelled"
+            TorrentTaskStatus.FAILED -> task.error?.takeIf { it.isNotBlank() } ?: s["torrent.status.failed"]
+            TorrentTaskStatus.CANCELLED -> s["torrent.status.cancelled"]
         }
         Text(
             text = statusLine,
@@ -755,10 +801,10 @@ private fun TorrentTaskCard(
             },
         )
         val sourceLine = buildList {
-            add(task.originLabel.ifBlank { "Torrent" })
+            add(task.originLabel.ifBlank { s["torrent.origin.default"] })
             task.licenseLabel.takeIf { it.isNotBlank() }?.let(::add)
             if (task.metadataReady && task.audioFiles.isNotEmpty()) {
-                add("${task.selectedAudioFiles.size}/${task.audioFiles.size} audio selected")
+                add(s.format("torrent.task.audio_selected", task.selectedAudioFiles.size, task.audioFiles.size))
             }
         }.joinToString(" • ")
         if (sourceLine.isNotBlank()) {
@@ -801,7 +847,11 @@ private fun TorrentTaskCard(
         if (task.metadataReady && task.audioFiles.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             MuifyTextButton(
-                text = if (expanded) "Hide files" else "Files (${task.selectedAudioFiles.size} of ${task.audioFiles.size} audio)",
+                text = if (expanded) {
+                    s["torrent.task.hide_files"]
+                } else {
+                    s.format("torrent.task.files_summary", task.selectedAudioFiles.size, task.audioFiles.size)
+                },
                 onClick = { expanded = !expanded },
             )
             if (expanded) {
@@ -820,7 +870,7 @@ private fun TorrentTaskCard(
                 }
                 if (task.audioFiles.size > MAX_TASK_FILES) {
                     Text(
-                        text = "+${task.audioFiles.size - MAX_TASK_FILES} more audio files",
+                        text = s.format("torrent.task.more_audio", task.audioFiles.size - MAX_TASK_FILES),
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp),
@@ -829,7 +879,7 @@ private fun TorrentTaskCard(
                 val ignored = task.files.size - task.audioFiles.size
                 if (ignored > 0) {
                     Text(
-                        text = "$ignored non-audio ${if (ignored == 1) "file is" else "files are"} ignored and never downloaded.",
+                        text = s.plural(ignored.toLong(), "torrent.task.ignored.one", "torrent.task.ignored.many"),
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp),
@@ -837,7 +887,7 @@ private fun TorrentTaskCard(
                 }
                 if (task.failedFiles.isNotEmpty()) {
                     Text(
-                        text = "Unreadable: ${task.failedFiles.joinToString(", ")}",
+                        text = s.format("torrent.task.unreadable", task.failedFiles.joinToString(", ")),
                         style = MuifyType.Caption,
                         color = MuifyColors.Warning,
                         modifier = Modifier.padding(top = 4.dp),
@@ -859,19 +909,19 @@ private fun TorrentTaskCard(
                 TorrentTaskStatus.CHECKING,
                 TorrentTaskStatus.DOWNLOADING,
                 -> {
-                    MuifyTextButton(text = "Pause", onClick = onPause)
-                    MuifyTextButton(text = "Cancel", onClick = onCancel)
+                    MuifyTextButton(text = s["common.pause"], onClick = onPause)
+                    MuifyTextButton(text = s["common.cancel"], onClick = onCancel)
                 }
                 TorrentTaskStatus.PAUSED -> {
-                    MuifyTextButton(text = "Remove", onClick = onRemove, color = MuifyColors.TextSecondary)
-                    MuifyPillButton(text = "Resume", onClick = onResume, filled = false)
+                    MuifyTextButton(text = s["common.remove"], onClick = onRemove, color = MuifyColors.TextSecondary)
+                    MuifyPillButton(text = s["torrent.action.resume"], onClick = onResume, filled = false)
                 }
                 TorrentTaskStatus.FAILED, TorrentTaskStatus.CANCELLED -> {
-                    MuifyTextButton(text = "Remove", onClick = onRemove, color = MuifyColors.TextSecondary)
-                    MuifyTextButton(text = "Retry", onClick = onRetry)
+                    MuifyTextButton(text = s["common.remove"], onClick = onRemove, color = MuifyColors.TextSecondary)
+                    MuifyTextButton(text = s["common.retry"], onClick = onRetry)
                 }
                 TorrentTaskStatus.COMPLETED -> {
-                    MuifyTextButton(text = "Remove from list", onClick = onRemove, color = MuifyColors.TextSecondary)
+                    MuifyTextButton(text = s["torrent.action.remove_from_list"], onClick = onRemove, color = MuifyColors.TextSecondary)
                 }
                 TorrentTaskStatus.IMPORTING -> Unit
             }

@@ -1,5 +1,8 @@
 package com.muify.app.telegram
 
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -13,11 +16,14 @@ object TelegramToken {
 
     fun isValid(raw: String): Boolean = normalize(raw) != null
 
-    fun invalidFormatMessage(raw: String): String =
+    fun invalidFormatMessage(
+        raw: String,
+        strings: AppStrings = stringsFor(AppLanguage.EN),
+    ): String =
         if (raw.isBlank()) {
-            "Paste your BotFather bot token first."
+            strings["telegram.token.paste_first"]
         } else {
-            "That doesn't look like a BotFather token. It should be digits, a colon and the secret (for example 123456789:AA…)."
+            strings["telegram.token.invalid_format"]
         }
 }
 
@@ -221,7 +227,12 @@ object TelegramFileNames {
 
 /** Maps Telegram error payloads and transport failures to safe, actionable messages. */
 object TelegramErrors {
-    fun fromTelegram(code: Int, description: String?, retryAfterSeconds: Int? = null): TelegramApiException {
+    fun fromTelegram(
+        code: Int,
+        description: String?,
+        retryAfterSeconds: Int? = null,
+        strings: AppStrings = stringsFor(AppLanguage.EN),
+    ): TelegramApiException {
         val clean = description
             ?.replace(Regex("\\s+"), " ")
             ?.trim()
@@ -233,44 +244,44 @@ object TelegramErrors {
             code == 401 || lower.contains("unauthorized") -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.INVALID_TOKEN,
-                message = "Telegram rejected this bot token. Copy the token from @BotFather again and check it wasn't revoked.",
+                message = strings["telegram.error.invalid_token"],
             )
             code == 409 && lower.contains("webhook") -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.WEBHOOK_ACTIVE,
-                message = "This bot has a webhook set, so getUpdates is blocked. Remove the webhook in @BotFather (or with deleteWebhook) and try again.",
+                message = strings["telegram.error.webhook_active"],
             )
             code == 409 -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.POLLING_CONFLICT,
-                message = "Another app or script is already polling this bot with getUpdates. Stop it and try again.",
+                message = strings["telegram.error.polling_conflict"],
             )
             code == 429 -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.RATE_LIMITED,
                 retryAfterSeconds = retry,
                 message = if (retry != null) {
-                    "Telegram is rate limiting requests. Try again in ${retry}s."
+                    strings.format("telegram.error.rate_limited_retry", retry)
                 } else {
-                    "Telegram is rate limiting requests. Try again in a moment."
+                    strings["telegram.error.rate_limited_moment"]
                 },
             )
-            code == 413 || (code == 400 && (lower.contains("too big") || lower.contains("too large"))) -> tooLarge()
+            code == 413 || (code == 400 && (lower.contains("too big") || lower.contains("too large"))) -> tooLarge(strings)
             code == 400 -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.BAD_REQUEST,
-                message = clean.ifBlank { "Telegram couldn't process that request." },
+                message = clean.ifBlank { strings["telegram.error.bad_request"] },
             )
             code == 403 -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.BAD_REQUEST,
-                message = clean.ifBlank { "Telegram refused that request. Check the bot's permissions in the chat." },
+                message = clean.ifBlank { strings["telegram.error.forbidden"] },
             )
             code == 404 -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.BAD_REQUEST,
                 message = if (clean.isBlank() || clean.equals("Not Found", ignoreCase = true)) {
-                    "Telegram couldn't find that bot or file."
+                    strings["telegram.error.not_found"]
                 } else {
                     clean
                 },
@@ -278,50 +289,53 @@ object TelegramErrors {
             code in 500..599 -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.SERVER,
-                message = "Telegram is having trouble right now (server error $code). Try again later.",
+                message = strings.format("telegram.error.server", code),
             )
             else -> TelegramApiException(
                 code = code,
                 reason = TelegramErrorReason.OTHER,
                 message = if (clean.isBlank()) {
-                    "Telegram request failed (error $code)."
+                    strings.format("telegram.error.request_failed_code", code)
                 } else {
-                    "Telegram request failed (error $code): $clean"
+                    strings.format("telegram.error.request_failed_code_detail", code, clean)
                 },
             )
         }
     }
 
     /** Transport failure. Never includes the exception message, which may reference the URL. */
-    fun network(error: IOException): TelegramApiException {
+    fun network(
+        error: IOException,
+        strings: AppStrings = stringsFor(AppLanguage.EN),
+    ): TelegramApiException {
         val timedOut = error is SocketTimeoutException || error is InterruptedIOException
         return TelegramApiException(
             code = null,
             reason = TelegramErrorReason.NETWORK,
             message = if (timedOut) {
-                "Telegram request timed out. Check your connection and try again."
+                strings["telegram.error.timeout"]
             } else {
-                "Couldn't reach Telegram. Check your internet connection and try again."
+                strings["telegram.error.unreachable"]
             },
         )
     }
 
-    fun tooLarge(): TelegramApiException = TelegramApiException(
+    fun tooLarge(strings: AppStrings = stringsFor(AppLanguage.EN)): TelegramApiException = TelegramApiException(
         code = 400,
         reason = TelegramErrorReason.TOO_LARGE,
-        message = "That file is above the Bot API download limit (20 MB on the cloud API, 2 GB on a local Bot API server).",
+        message = strings["telegram.error.too_large"],
     )
 
-    fun malformed(): TelegramApiException = TelegramApiException(
+    fun malformed(strings: AppStrings = stringsFor(AppLanguage.EN)): TelegramApiException = TelegramApiException(
         code = null,
         reason = TelegramErrorReason.MALFORMED,
-        message = "Telegram sent a response Muify couldn't read. Try again.",
+        message = strings["telegram.error.malformed"],
     )
 
-    fun emptyDownload(): TelegramApiException = TelegramApiException(
+    fun emptyDownload(strings: AppStrings = stringsFor(AppLanguage.EN)): TelegramApiException = TelegramApiException(
         code = null,
         reason = TelegramErrorReason.BAD_REQUEST,
-        message = "Telegram returned an empty file, so it was skipped.",
+        message = strings["telegram.error.empty_download"],
     )
 }
 

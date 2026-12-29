@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -49,11 +50,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muify.app.data.LyricLine
 import com.muify.app.data.LyricsResult
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Track
 import com.muify.app.ui.MuifyViewModel
 import com.muify.app.ui.components.EmptyState
@@ -72,6 +75,7 @@ import kotlinx.coroutines.flow.first
 fun LyricsOverlay(vm: MuifyViewModel, onClose: () -> Unit) {
     val player by vm.player.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
+    val strings = LocalStrings.current
     val currentTrackId by remember { derivedStateOf { player.currentTrackId } }
     val currentTrack = currentTrackId?.let { library.track(it) }
 
@@ -97,7 +101,7 @@ fun LyricsOverlay(vm: MuifyViewModel, onClose: () -> Unit) {
         Column(modifier = Modifier.fillMaxSize()) {
             PlayerOverlayTopBar(
                 onClose = onClose,
-                closeDescription = "Close lyrics",
+                closeDescription = strings["player.close_lyrics"],
             ) {
                 if (currentTrack != null) {
                     TrackHeading(track = currentTrack)
@@ -195,6 +199,7 @@ private fun LyricsBody(vm: MuifyViewModel, track: Track, modifier: Modifier = Mo
 
 @Composable
 private fun LyricsLoading() {
+    val strings = LocalStrings.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -209,7 +214,7 @@ private fun LyricsLoading() {
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Finding lyrics…",
+                text = strings["player.lyrics_finding"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
             )
@@ -219,6 +224,7 @@ private fun LyricsLoading() {
 
 @Composable
 private fun LyricsUnavailable(onRetry: () -> Unit) {
+    val strings = LocalStrings.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -227,9 +233,9 @@ private fun LyricsUnavailable(onRetry: () -> Unit) {
     ) {
         EmptyState(
             icon = Icons.Rounded.MusicNote,
-            title = "Lyrics aren't available for this song",
-            subtitle = "This track doesn't have lyrics yet.",
-            primaryLabel = "Try again",
+            title = strings["player.lyrics_unavailable_title"],
+            subtitle = strings["player.lyrics_unavailable_subtitle"],
+            primaryLabel = strings["common.try_again"],
             onPrimary = onRetry,
         )
     }
@@ -237,6 +243,7 @@ private fun LyricsUnavailable(onRetry: () -> Unit) {
 
 @Composable
 private fun LyricsInstrumental() {
+    val strings = LocalStrings.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -252,14 +259,14 @@ private fun LyricsInstrumental() {
             )
             Spacer(Modifier.height(20.dp))
             Text(
-                text = "Instrumental",
+                text = strings["player.instrumental"],
                 style = MuifyType.SheetTitle.copy(fontSize = 26.sp, lineHeight = 32.sp),
                 color = MuifyColors.TextPrimary,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "This track has no lyrics.",
+                text = strings["player.instrumental_subtitle"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
                 textAlign = TextAlign.Center,
@@ -343,6 +350,8 @@ private fun LyricLineItem(
         animationSpec = tween(durationMillis = 180),
         label = "lyricScale",
     )
+    val strings = LocalStrings.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val isBlank = text.isBlank()
     val color = when {
         isActive -> MuifyColors.TextPrimary
@@ -361,7 +370,7 @@ private fun LyricLineItem(
         Modifier
     }
     val interludeModifier = if (isBlank) {
-        Modifier.semantics { contentDescription = "Instrumental interlude" }
+        Modifier.semantics { contentDescription = strings["player.instrumental_interlude"] }
     } else {
         Modifier
     }
@@ -371,7 +380,8 @@ private fun LyricLineItem(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                transformOrigin = TransformOrigin(0f, 0.5f)
+                // Grow from the start edge of the line: left in LTR, right in RTL.
+                transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0.5f)
             }
             .then(interludeModifier)
             .then(clickModifier)
@@ -399,6 +409,7 @@ private fun LyricLineItem(
 
 @Composable
 private fun PlainLyrics(plain: String) {
+    val strings = LocalStrings.current
     val stanzas = remember(plain) { splitPlainStanzas(plain) }
     LazyColumn(
         modifier = Modifier
@@ -409,7 +420,7 @@ private fun PlainLyrics(plain: String) {
     ) {
         item(key = "plain-caption") {
             Text(
-                text = "Lyrics may not be synced",
+                text = strings["player.lyrics_maybe_unsynced"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
             )

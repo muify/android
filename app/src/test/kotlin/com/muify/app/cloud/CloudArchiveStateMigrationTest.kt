@@ -2,6 +2,7 @@ package com.muify.app.cloud
 
 import com.muify.app.data.applySyncStateJson
 import com.muify.app.data.encodeSyncStateJson
+import com.muify.app.data.extractLegacyCloudToken
 import com.muify.app.model.AppData
 import com.muify.app.model.CloudArchiveState
 import kotlinx.serialization.json.Json
@@ -37,7 +38,9 @@ class CloudArchiveStateMigrationTest {
         assertTrue(applied.cloud.pendingCloudTrackIds.isEmpty())
         assertTrue(applied.cloud.pendingStatusTrackIds.isEmpty())
         assertEquals("https://cloud.example", applied.cloud.baseUrl)
-        assertEquals("test-token", applied.cloud.token)
+        // Legacy plaintext token is no longer decoded into state; it is migrated to secure storage.
+        assertEquals("", applied.cloud.token)
+        assertEquals("test-token", extractLegacyCloudToken(legacy))
     }
 
     @Test
@@ -85,7 +88,9 @@ class CloudArchiveStateMigrationTest {
             pendingCloudTrackIds = listOf("t-1"),
         )
         val encoded = encodeSyncStateJson(json, AppData(cloud = legacy))
+        assertTrue(!encoded.contains("test-token"))
         val cloudJson = json.parseToJsonElement(encoded).jsonObject.getValue("cloud").jsonObject
+        assertTrue(!cloudJson.containsKey("token"))
         assertTrue(cloudJson.getValue("pendingCloudTrackIds").jsonArray.isEmpty())
         assertEquals(
             listOf("t-1"),

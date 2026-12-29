@@ -41,7 +41,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.muify.app.enrich.EnrichmentSummary
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.ui.components.MuifyPillButton
+import com.muify.app.ui.components.rtlMirror
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 import java.util.Locale
@@ -128,7 +131,9 @@ fun SettingsRow(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
                             tint = MuifyColors.TextSecondary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rtlMirror(),
                         )
                     }
                 }
@@ -162,7 +167,9 @@ fun SettingsRow(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
                     tint = MuifyColors.TextSecondary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rtlMirror(),
                 )
             }
         }
@@ -216,24 +223,17 @@ internal fun formatEnrichmentSeconds(ms: Long): String =
  * Inline summary shared by Settings and Music sources, e.g.
  * "Last run: 8 tracks · 3 albums · 2 artists · 5 images · 2.4s · 1 failure".
  */
-internal fun enrichmentSummaryLine(summary: EnrichmentSummary): String = buildString {
-    append("Last run: ")
-    append(summary.tracksEnriched)
-    append(" tracks · ")
-    append(summary.albumsEnriched)
-    append(" albums · ")
-    append(summary.artistsEnriched)
-    append(" artists · ")
-    append(summary.imagesCached)
-    append(" images · ")
-    append(formatEnrichmentSeconds(summary.elapsedMs))
-    append("s")
+internal fun enrichmentSummaryLine(summary: EnrichmentSummary, strings: AppStrings): String = buildList {
+    add(strings["settings.enrichment.last_run_prefix"])
+    add(strings.plural(summary.tracksEnriched, "common.count.track.one", "common.count.track.many"))
+    add(strings.plural(summary.albumsEnriched, "common.count.album.one", "common.count.album.many"))
+    add(strings.plural(summary.artistsEnriched, "common.count.artist.one", "common.count.artist.many"))
+    add(strings.plural(summary.imagesCached, "settings.enrichment.images.one", "settings.enrichment.images.many"))
+    add(strings.format("settings.enrichment.elapsed", formatEnrichmentSeconds(summary.elapsedMs)))
     if (summary.failures.isNotEmpty()) {
-        append(" · ")
-        append(summary.failures.size)
-        append(if (summary.failures.size == 1) " failure" else " failures")
+        add(strings.plural(summary.failures.size, "common.count.failure.one", "common.count.failure.many"))
     }
-}
+}.joinToString(" · ")
 
 /** Subtle raised container used for summary and profile cards on pushed pages. */
 @Composable
@@ -264,6 +264,7 @@ fun InfoDialog(
     bodyLines: List<String>,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -305,7 +306,7 @@ fun InfoDialog(
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     MuifyPillButton(
-                        text = "Close",
+                        text = strings["common.close"],
                         onClick = onDismiss,
                     )
                 }

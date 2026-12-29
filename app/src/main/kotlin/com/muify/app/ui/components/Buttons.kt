@@ -36,9 +36,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 
@@ -110,7 +112,7 @@ fun PlayFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    contentDescription: String = if (isPlaying) "Pause" else "Play",
+    contentDescription: String? = null,
 ) {
     PlayPauseCircle(
         size = size,
@@ -133,8 +135,11 @@ fun PlayPauseCircle(
     background: Color = MuifyColors.TextPrimary,
     foreground: Color = MuifyColors.TextInverse,
     enabled: Boolean = true,
-    contentDescription: String = if (isPlaying) "Pause" else "Play",
+    contentDescription: String? = null,
 ) {
+    val resolvedDescription = contentDescription
+        ?: LocalStrings.current[if (isPlaying) "common.pause" else "common.play"]
+    val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource, pressedScale = 0.94f, label = "playPausePress")
     val targetSize = maxOf(size, 48.dp)
@@ -168,10 +173,10 @@ fun PlayPauseCircle(
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = contentDescription,
+                contentDescription = resolvedDescription,
                 tint = foreground,
                 modifier = Modifier
-                    .offset(x = if (isPlaying) 0.dp else size * 0.03f)
+                    .offset(x = if (isPlaying || rtl) 0.dp else size * 0.03f)
                     .size(iconSize),
             )
         }

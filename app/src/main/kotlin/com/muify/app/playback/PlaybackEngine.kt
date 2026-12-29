@@ -17,6 +17,9 @@ import com.muify.app.cloud.CloudPlayback
 import com.muify.app.cloud.CloudPlaybackSource
 import com.muify.app.data.LibraryRepository
 import com.muify.app.debug.Diagnostics
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.RepeatMode
 import com.muify.app.model.Track
 import kotlinx.coroutines.CoroutineDispatcher
@@ -77,7 +80,9 @@ class PlaybackEngine(
     private val scope: CoroutineScope,
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val shuffler: (List<QueueEntry>) -> List<QueueEntry> = { it.shuffled() },
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -155,7 +160,7 @@ class PlaybackEngine(
                     .onSuccess { onConnected(it) }
                     .onFailure { error ->
                         Log.e(TAG, "Could not connect to PlaybackService", error)
-                        _error.value = "Playback service unavailable. Restart Muify and try again."
+                        _error.value = strings["playback_manager.service_unavailable"]
                     }
             },
             ContextCompat.getMainExecutor(context),
@@ -328,7 +333,7 @@ class PlaybackEngine(
         val c = controller ?: return false
         if (!isPlayable(track)) return false
         if (snapshot.entries.isEmpty()) {
-            return playContext(listOf(track), track.id, "Queue", "queue", shuffle = false)
+            return playContext(listOf(track), track.id, strings["playback_manager.context_queue"], "queue", shuffle = false)
         }
         restoreDone = true
         val uid = newUid()
@@ -352,7 +357,7 @@ class PlaybackEngine(
         val c = controller ?: return false
         if (!isPlayable(track)) return false
         if (snapshot.entries.isEmpty()) {
-            return playContext(listOf(track), track.id, "Queue", "queue", shuffle = false)
+            return playContext(listOf(track), track.id, strings["playback_manager.context_queue"], "queue", shuffle = false)
         }
         restoreDone = true
         val uid = newUid()
@@ -884,7 +889,7 @@ class PlaybackEngine(
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Playback error", error)
             Diagnostics.logThrowable("playback", error, "player error track=${snapshot.currentEntry?.trackId.orEmpty()}")
-            _error.value = "Couldn't play this track. The file may be missing or damaged."
+            _error.value = strings["playback_manager.play_failed"]
             publish()
         }
     }

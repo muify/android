@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Album
 import com.muify.app.model.Artist
 import com.muify.app.model.Playlist
@@ -88,6 +89,7 @@ import com.muify.app.ui.components.rememberArtworkPalette
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.greetingForHour
+import com.muify.app.ui.util.playlistDisplayName
 import java.time.LocalTime
 import java.util.Locale
 
@@ -128,6 +130,7 @@ fun HomeScreen(
     onOpenSearch: (String) -> Unit,
 ) {
     val overlays = LocalOverlays.current
+    val strings = LocalStrings.current
     val library by vm.library.collectAsStateWithLifecycle()
     val player by vm.player.collectAsStateWithLifecycle()
     var selectedChip by rememberSaveable { mutableStateOf(CHIP_ALL) }
@@ -175,10 +178,16 @@ fun HomeScreen(
             .background(MuifyColors.Base),
     ) {
         HomeHeader(onProfileClick = { overlays.profileOpen = true })
+        // Chips are keyed by stable ids; MuifyChipRow selects by label, so map through the
+        // current language's labels and back to the matching id.
+        val chipLabels = HOME_CONTENT_CHIPS.map { contentChipLabel(it, strings) }
         MuifyChipRow(
-            labels = HOME_CONTENT_CHIPS,
-            selected = contentChip,
-            onSelectedChange = { chip -> selectedChip = normalizeContentChip(chip) },
+            labels = chipLabels,
+            selected = contentChipLabel(contentChip, strings),
+            onSelectedChange = { label ->
+                val index = chipLabels.indexOf(label)
+                selectedChip = if (index >= 0) HOME_CONTENT_CHIPS[index] else CHIP_ALL
+            },
             allowDeselect = false,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
         )
@@ -193,11 +202,11 @@ fun HomeScreen(
             ) {
                 EmptyState(
                     icon = Icons.Rounded.LibraryMusic,
-                    title = "Your library is empty",
-                    subtitle = "Add your own audio files or download Creative Commons music from the Internet Archive.",
-                    primaryLabel = "Add music",
+                    title = strings["home.empty.title"],
+                    subtitle = strings["home.empty.subtitle"],
+                    primaryLabel = strings["home.empty.add_music"],
                     onPrimary = { overlays.addMusicOpen = true },
-                    secondaryLabel = "Search Internet Archive",
+                    secondaryLabel = strings["home.empty.search_archive"],
                     onSecondary = { onOpenSearch("") },
                 )
             }
@@ -230,7 +239,8 @@ fun HomeScreen(
 
 @Composable
 private fun HomeHeader(onProfileClick: () -> Unit) {
-    val greeting = remember { greetingForHour(LocalTime.now().hour) }
+    val strings = LocalStrings.current
+    val greeting = remember(strings) { greetingForHour(LocalTime.now().hour, strings) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -252,7 +262,7 @@ private fun HomeHeader(onProfileClick: () -> Unit) {
                     role = Role.Button,
                     onClick = onProfileClick,
                 )
-                .semantics { contentDescription = "Open profile and settings" },
+                .semantics { contentDescription = strings["home.profile_open"] },
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -284,14 +294,14 @@ private fun HomeHeader(onProfileClick: () -> Unit) {
         if (openSearch != null) {
             IconButton48(
                 icon = Icons.Rounded.Search,
-                contentDescription = "Search",
+                contentDescription = strings["common.search"],
                 onClick = { openSearch(null) },
                 iconSize = 23.dp,
             )
         }
         IconButton48(
             icon = Icons.Rounded.Settings,
-            contentDescription = "Settings",
+            contentDescription = strings["common.settings"],
             onClick = onProfileClick,
             iconSize = 24.dp,
         )
@@ -321,6 +331,7 @@ private fun HomeFeed(
     onShowAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val quickRows = content.quickAccess.chunked(2)
     val playlistRows = content.yourPlaylists.chunked(2)
 
@@ -348,7 +359,7 @@ private fun HomeFeed(
                                 is QuickAccessItem.PlaylistItem -> {
                                     val playlist = item.playlist
                                     QuickAccessTile(
-                                        title = playlist.name,
+                                        title = playlistDisplayName(playlist, strings),
                                         onClick = { onOpenPlaylist(playlist.id) },
                                         onLongClick = { overlays.openPlaylistMenu(playlist.id) },
                                         modifier = Modifier.weight(1f),
@@ -399,7 +410,7 @@ private fun HomeFeed(
             if (content.jumpBackIn.isNotEmpty()) {
                 item(key = "header-jump-back-in") {
                     SectionHeader(
-                        title = "Jump back in",
+                        title = strings["home.section.jump_back_in"],
                         modifier = Modifier.padding(top = SectionTopPadding, bottom = SectionBottomPadding),
                     )
                 }
@@ -417,7 +428,7 @@ private fun HomeFeed(
                         onPlayPlaylist = { playlist -> vm.playPlaylist(playlist.id, shuffled = false) },
                         onPlayAlbum = { album -> vm.playAlbum(album.id, shuffled = false) },
                         onPlayTrack = { track ->
-                            vm.playTrackInContext(track, recentTracks, "Recent plays", "recent-plays")
+                            vm.playTrackInContext(track, recentTracks, strings["home.context.recent_plays"], "recent-plays")
                         },
                         onTogglePlayPause = { vm.togglePlayPause() },
                         onOpenPlaylistMenu = { playlistId -> overlays.openPlaylistMenu(playlistId) },
@@ -430,7 +441,7 @@ private fun HomeFeed(
             if (playlistRows.isNotEmpty()) {
                 item(key = "header-your-playlists") {
                     SectionHeader(
-                        title = "Your playlists",
+                        title = strings["home.section.your_playlists"],
                         modifier = Modifier.padding(top = SectionTopPadding, bottom = SectionBottomPadding),
                     )
                 }
@@ -465,7 +476,7 @@ private fun HomeFeed(
             if (content.downloadedAlbums.isNotEmpty()) {
                 item(key = "header-downloaded-albums") {
                     SectionHeader(
-                        title = "Downloaded albums",
+                        title = strings["home.section.downloaded_albums"],
                         modifier = Modifier.padding(top = SectionTopPadding, bottom = SectionBottomPadding),
                     )
                 }
@@ -491,7 +502,7 @@ private fun HomeFeed(
             if (content.recentAlbums.isNotEmpty()) {
                 item(key = "header-recently-played") {
                     SectionHeader(
-                        title = "Recently played",
+                        title = strings["home.section.recently_played"],
                         modifier = Modifier.padding(top = SectionTopPadding, bottom = SectionBottomPadding),
                     )
                 }
@@ -524,6 +535,8 @@ private fun JumpBackInCards(
     onOpenPlaylistMenu: (String) -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
 ) {
+    val strings = LocalStrings.current
+
     @Composable
     fun RenderItem(item: JumpBackInItem, modifier: Modifier) {
         when (item) {
@@ -558,7 +571,7 @@ private fun JumpBackInCards(
                             iconSize = 44.dp,
                         )
                     },
-                    title = "Album • ${album.artistLine}",
+                    title = strings.format("home.card.album", album.artistLine),
                     subtitle = album.title,
                     isPlaying = playingContextId == contextId,
                     onClick = { onOpenAlbum(album.id) },
@@ -583,7 +596,7 @@ private fun JumpBackInCards(
                             seed = track.albumId ?: track.id,
                         )
                     },
-                    title = "Song • ${track.artistLine}",
+                    title = strings.format("home.card.song", track.artistLine),
                     subtitle = track.title,
                     isPlaying = playingContextId == "recent-plays" && currentTrackId == track.id,
                     onClick = { onPlayTrack(track) },
@@ -630,6 +643,7 @@ private fun HomeFeedCard(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     FeedCard(
         artwork = {
             PlaylistCover(
@@ -639,8 +653,8 @@ private fun HomeFeedCard(
                 cornerRadius = 0.dp,
             )
         },
-        title = "Playlist • ${playlist.owner.ifBlank { "You" }}",
-        subtitle = playlist.name,
+        title = strings.format("home.card.playlist", playlist.owner.ifBlank { strings["common.you"] }),
+        subtitle = playlistDisplayName(playlist, strings),
         isPlaying = isPlaying,
         onClick = onClick,
         // Pause/resume when this playlist is already loaded; otherwise start it from the top.
@@ -667,6 +681,7 @@ private fun PlaylistGridCard(
 ) {
     val cardInteraction = remember { MutableInteractionSource() }
     val moreInteraction = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     Column(
         modifier = modifier
             .width(size)
@@ -698,7 +713,7 @@ private fun PlaylistGridCard(
                         role = Role.Button,
                         onClick = onMoreClick,
                     )
-                    .semantics { contentDescription = "More options for ${playlist.name}" },
+                    .semantics { contentDescription = strings.format("home.playlist.more_options", playlistDisplayName(playlist, strings)) },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -720,7 +735,7 @@ private fun PlaylistGridCard(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = playlist.name,
+            text = playlistDisplayName(playlist, strings),
             style = MuifyType.CardTitle,
             color = MuifyColors.TextPrimary,
             maxLines = 2,
@@ -729,7 +744,7 @@ private fun PlaylistGridCard(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "Playlist • ${playlist.owner.ifBlank { "You" }}",
+            text = strings.format("home.card.playlist", playlist.owner.ifBlank { strings["common.you"] }),
             style = MuifyType.CardSubtitle,
             color = MuifyColors.TextSecondary,
             maxLines = 1,
@@ -749,6 +764,7 @@ private fun AlbumShelf(
     onOpenAlbum: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = Gutter),
@@ -757,7 +773,7 @@ private fun AlbumShelf(
         items(albums, key = { album -> album.id }) { album ->
             CoverCard(
                 title = album.title,
-                subtitle = "Album • ${album.artistLine}",
+                subtitle = strings.format("home.card.album", album.artistLine),
                 onClick = { onOpenAlbum(album.id) },
                 size = ShelfCardSize,
                 artwork = {
@@ -801,6 +817,7 @@ private fun ArchiveDiscoverCard(
     onOpenSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -810,14 +827,14 @@ private fun ArchiveDiscoverCard(
     ) {
         Column(modifier = Modifier.padding(horizontal = Gutter)) {
             Text(
-                text = "FREE & CREATIVE COMMONS",
+                text = strings["home.archive.overline"],
                 style = MuifyType.Overline,
                 color = MuifyColors.GreenBright,
                 maxLines = 1,
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Find something new",
+                text = strings["home.archive.title"],
                 style = MuifyType.SectionTitle,
                 color = MuifyColors.TextPrimary,
                 maxLines = 2,
@@ -826,7 +843,7 @@ private fun ArchiveDiscoverCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Download full-length music from the Internet Archive.",
+                text = strings["home.archive.subtitle"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextPrimary.copy(alpha = 0.84f),
                 maxLines = 2,
@@ -834,7 +851,7 @@ private fun ArchiveDiscoverCard(
             )
             Spacer(Modifier.height(12.dp))
             MuifyPillButton(
-                text = "Search the Archive",
+                text = strings["home.archive.search"],
                 onClick = { onOpenSearch("") },
                 leadingIcon = Icons.Rounded.Search,
             )
@@ -847,7 +864,7 @@ private fun ArchiveDiscoverCard(
         ) {
             items(ARCHIVE_GENRES, key = { genre -> genre }) { genre ->
                 ArchiveGenrePill(
-                    label = genre,
+                    label = archiveGenreLabel(genre, strings),
                     onClick = { onOpenSearch(genre) },
                 )
             }
@@ -903,6 +920,7 @@ private fun FilteredEmptyNote(
     modifier: Modifier = Modifier,
 ) {
     val musicChip = contentChip == CHIP_MUSIC
+    val strings = LocalStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -917,14 +935,18 @@ private fun FilteredEmptyNote(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = if (musicChip) "Nothing downloaded to play yet." else "No playlists to show yet.",
+            text = if (musicChip) {
+                strings["home.filtered_empty.music"]
+            } else {
+                strings["home.filtered_empty.playlists"]
+            },
             style = MuifyType.BodySmall,
             color = MuifyColors.TextSecondary,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
         MuifyTextButton(
-            text = "Show all",
+            text = strings["home.filtered_empty.show_all"],
             onClick = onShowAll,
             color = MuifyColors.TextPrimary,
         )

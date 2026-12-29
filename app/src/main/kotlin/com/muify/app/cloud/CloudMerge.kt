@@ -71,6 +71,328 @@ object CloudText {
         return out.toString()
     }
 
+    // ---- naming-variant-tolerant identity (mirrors provider muify_cloud/dedup.py) --------------
+
+    private val CHAR_MAP: Map<String, String> = mapOf(
+        "ي" to "ی", "ى" to "ی", "ئ" to "ی", "ك" to "ک", "ة" to "ه", "ۀ" to "ه",
+        "أ" to "ا", "إ" to "ا", "آ" to "ا", "ٱ" to "ا", "ؤ" to "و",
+        "ـ" to "", "‌" to "", "‍" to "", "‎" to "", "‏" to "", "﻿" to "",
+        "۰" to "0", "۱" to "1", "۲" to "2", "۳" to "3", "۴" to "4",
+        "۵" to "5", "۶" to "6", "۷" to "7", "۸" to "8", "۹" to "9",
+        "٠" to "0", "١" to "1", "٢" to "2", "٣" to "3", "٤" to "4",
+        "٥" to "5", "٦" to "6", "٧" to "7", "٨" to "8", "٩" to "9",
+        "а" to "a", "е" to "e", "о" to "o", "р" to "p", "с" to "c",
+        "у" to "y", "х" to "x", "і" to "i", "ј" to "j", "ѕ" to "s",
+        "ԁ" to "d", "ӏ" to "l", "һ" to "h", "ԛ" to "q", "ԝ" to "w",
+    )
+
+    private val APOSTROPHE_RE = Regex("['’‘`ʼ]")
+    private val FEAT_CUT_RE = Regex("""\s*(?:\(|\[)?\s*\b(?:feat\.?|ft\.?|featuring)\b.*$""", RegexOption.IGNORE_CASE)
+    private val WITH_BRACKET_RE = Regex("""\s*[(\[][^)\]]*\b(?:duet\s+with|\bwith\b)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE)
+    private val ARTIST_SUFFIX_RE = Regex("""\s*[(\[][^)\]]*\b(?:band|official|music|artist|official\s+artist)\b[^)\]]*[)\]]\s*$""", RegexOption.IGNORE_CASE)
+    private val TOPIC_SUFFIX_RE = Regex("""\s*[-–—]\s*topic\s*$""", RegexOption.IGNORE_CASE)
+    private val COLLAB_SPLIT_RE = Regex("""\s*(?:,|،|;|\s+x\s+|\s+×\s+)\s*""")
+    private val BRACKET_RE = Regex("""[(\[{]([^()\[\]{}]*)[)\]}]""")
+    private val TRAILING_DASH_RE = Regex("""\s+[-–—]\s+(.+)$""")
+    private val FEATURE_SEGMENT_RE = Regex("""^\s*(?:feat\.?|ft\.?|featuring|with|duet\s+with|special\s+guest)\b.*$""", RegexOption.IGNORE_CASE)
+    private val VERSION_SUFFIX_RE = Regex("""^(.+?)\s+version$""", RegexOption.IGNORE_CASE)
+
+    private val NEUTRAL_PATTERNS: List<Regex> = listOf(
+        Regex("""^remaster(?:ed)?(?:\s+(?:in\s+)?\d{4})?$""", RegexOption.IGNORE_CASE),
+        Regex("""^\d{4}\s+remaster(?:ed)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^digitally\s+remaster(?:ed)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^deluxe(?:\s+(?:edition|version))?$""", RegexOption.IGNORE_CASE),
+        Regex("""^expanded(?:\s+edition)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^anniversary(?:\s+edition)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^special(?:\s+edition)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^collector'?s?(?:\s+edition)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^bonus\s+track(?:\s+version)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^explicit(?:\s+(?:version|content))?$""", RegexOption.IGNORE_CASE),
+        Regex("""^clean(?:\s+version)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^dirty(?:\s+version)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^album\s+version$""", RegexOption.IGNORE_CASE),
+        Regex("""^single\s+version$""", RegexOption.IGNORE_CASE),
+        Regex("""^original(?:\s+(?:mix|version))?$""", RegexOption.IGNORE_CASE),
+        Regex("""^mono$""", RegexOption.IGNORE_CASE),
+        Regex("""^stereo$""", RegexOption.IGNORE_CASE),
+        Regex("""^hi[- ]?res$""", RegexOption.IGNORE_CASE),
+        Regex("""^24[- ]?bit(?:\s+remaster(?:ed)?)?$""", RegexOption.IGNORE_CASE),
+        Regex("""^from\s+.+$""", RegexOption.IGNORE_CASE),
+        Regex(""".*\bsoundtrack\b.*""", RegexOption.IGNORE_CASE),
+        Regex("""^original\s+motion\s+picture\s+soundtrack$""", RegexOption.IGNORE_CASE),
+        Regex("""^\bost\b$""", RegexOption.IGNORE_CASE),
+        Regex("""^international\s+version$""", RegexOption.IGNORE_CASE),
+        Regex("""^standard\s+version$""", RegexOption.IGNORE_CASE),
+        Regex("""^radio\s+version$""", RegexOption.IGNORE_CASE),
+        Regex("""^explicit\s+content$""", RegexOption.IGNORE_CASE),
+    )
+    private val ALBUM_NEUTRAL_PATTERNS: List<Regex> = listOf(
+        Regex("""^(?:the\s+)?(?:single|ep|mixtape)$""", RegexOption.IGNORE_CASE),
+    )
+    private val DISTINCT_RULES: List<Pair<String, Regex>> = listOf(
+        "live" to Regex("""\blive\b""", RegexOption.IGNORE_CASE),
+        "unplugged" to Regex("""\bunplugged\b""", RegexOption.IGNORE_CASE),
+        "acoustic" to Regex("""\bacoustic\b""", RegexOption.IGNORE_CASE),
+        "instrumental" to Regex("""\binstrumental(?:s)?\b""", RegexOption.IGNORE_CASE),
+        "karaoke" to Regex("""\bkaraoke\b""", RegexOption.IGNORE_CASE),
+        "acapella" to Regex("""\ba\s*capp?ella\b|\bacapella\b""", RegexOption.IGNORE_CASE),
+        "cover" to Regex("""\bcover\b""", RegexOption.IGNORE_CASE),
+        "remix" to Regex("""\bremix(?:ed)?\b|\brmx\b""", RegexOption.IGNORE_CASE),
+        "bootleg" to Regex("""\bbootleg\b""", RegexOption.IGNORE_CASE),
+        "mashup" to Regex("""\bmash[\s-]?up\b""", RegexOption.IGNORE_CASE),
+        "dub" to Regex("""\bdub\b""", RegexOption.IGNORE_CASE),
+        "extended" to Regex("""\bextended(?:\s+(?:mix|version|edit))?\b""", RegexOption.IGNORE_CASE),
+        "radio_edit" to Regex("""\bradio\s+edit\b""", RegexOption.IGNORE_CASE),
+        "single_edit" to Regex("""\bsingle\s+edit\b""", RegexOption.IGNORE_CASE),
+        "edit" to Regex("""\b(?:club|short|cut|edit)\b""", RegexOption.IGNORE_CASE),
+        "demo" to Regex("""\bdemo\b""", RegexOption.IGNORE_CASE),
+        "piano" to Regex("""\b(?:for\s+)?piano(?:\s+solo)?\b""", RegexOption.IGNORE_CASE),
+        "orchestral" to Regex("""\borchestral\b""", RegexOption.IGNORE_CASE),
+        "sped_up" to Regex("""\bsped[\s-]?up\b|\bspeed[\s-]?up\b""", RegexOption.IGNORE_CASE),
+        "nightcore" to Regex("""\bnightcore\b""", RegexOption.IGNORE_CASE),
+        "slowed" to Regex("""\bslowed(?:\s*\+\s*reverb)?\b""", RegexOption.IGNORE_CASE),
+        "reverb" to Regex("""\breverb\b""", RegexOption.IGNORE_CASE),
+        "8d" to Regex("""\b8d\b""", RegexOption.IGNORE_CASE),
+        "session" to Regex("""\bsession(?:s)?\b""", RegexOption.IGNORE_CASE),
+        "rehearsal" to Regex("""\brehearsal\b""", RegexOption.IGNORE_CASE),
+        "taylors_version" to Regex("""\btaylor'?s\s+version\b""", RegexOption.IGNORE_CASE),
+        "re_recorded" to Regex("""\bre[- ]?recorded\b""", RegexOption.IGNORE_CASE),
+    )
+    private val NEUTRAL_VERSION_WORDS = setOf(
+        "album", "single", "original", "radio", "explicit", "clean", "deluxe", "expanded",
+        "special", "anniversary", "standard", "international", "instrumental", "live",
+        "acoustic", "remix", "demo", "extended", "edit",
+    )
+
+    fun foldIdentity(value: String?): String {
+        if (value.isNullOrEmpty()) return ""
+        val prepared = Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        val mapped = StringBuilder(prepared.length)
+        var i = 0
+        while (i < prepared.length) {
+            val cp = prepared.codePointAt(i)
+            val piece = String(Character.toChars(cp))
+            i += Character.charCount(cp)
+            mapped.append(CHAR_MAP[piece] ?: piece)
+        }
+        val cleaned = APOSTROPHE_RE.replace(mapped.toString(), "").replace(".", "")
+        return normalize(cleaned)
+    }
+
+    fun cleanArtistName(raw: String?): String {
+        var text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return ""
+        text = text.replace(FEAT_CUT_RE, "")
+        text = text.replace(WITH_BRACKET_RE, "")
+        text = text.replace(ARTIST_SUFFIX_RE, "")
+        text = text.replace(TOPIC_SUFFIX_RE, "")
+        return text.trim { it == ' ' || it == '-' || it == '–' || it == '—' || it == ',' }
+    }
+
+    private fun artistParts(cleaned: String): List<String> {
+        if (cleaned.isEmpty()) return emptyList()
+        val parts = ArrayList<String>()
+        parts += cleaned
+        val segments = COLLAB_SPLIT_RE.split(cleaned)
+        if (segments.size > 1) {
+            for (raw in segments) {
+                val segment = raw.trim { it == ' ' || it == '-' || it == '–' || it == '—' || it == ',' }
+                if (segment.isNotEmpty() && segment !in parts) parts += segment
+            }
+        }
+        return parts
+    }
+
+    fun artistIdentityKeys(name: String?, extraNames: List<String> = emptyList()): List<String> {
+        val keys = ArrayList<String>()
+        val seen = HashSet<String>()
+        fun add(key: String) {
+            if (key.isNotEmpty() && seen.add(key)) keys += key
+        }
+        for (raw in listOf<String?>(name) + extraNames) {
+            if (raw.isNullOrBlank()) continue
+            for (part in artistParts(cleanArtistName(raw))) {
+                var folded = foldIdentity(part)
+                if (folded.isEmpty()) continue
+                if (folded.startsWith("the ") && folded.length > 4) folded = folded.substring(4).trim()
+                add(folded.replace(" ", ""))
+                add(folded)
+            }
+        }
+        return keys
+    }
+
+    private fun matchVersionTag(segment: String): String? {
+        val text = segment.trim()
+        if (text.isEmpty() || FEATURE_SEGMENT_RE.matches(text)) return null
+        for ((tag, pattern) in DISTINCT_RULES) {
+            if (pattern.containsMatchIn(text)) return tag
+        }
+        val versionMatch = VERSION_SUFFIX_RE.matchEntire(text)
+        if (versionMatch != null) {
+            val word = foldIdentity(versionMatch.groupValues[1])
+            if (word.isNotEmpty() && word !in NEUTRAL_VERSION_WORDS) return "version:" + word.replace(" ", "")
+        }
+        return null
+    }
+
+    private fun isNeutralSegment(segment: String, album: Boolean): Boolean {
+        val text = segment.trim()
+        if (text.isEmpty() || FEATURE_SEGMENT_RE.matches(text)) return true
+        if (NEUTRAL_PATTERNS.any { it.matches(text) }) return true
+        return album && ALBUM_NEUTRAL_PATTERNS.any { it.matches(text) }
+    }
+
+    fun parseTitleVersions(raw: String?, album: Boolean = false): TitleVersions {
+        val source = raw?.trim().orEmpty()
+        if (source.isEmpty()) return TitleVersions("", emptyList())
+        val tags = sortedSetOf<String>()
+        fun handle(segment: String): Boolean {
+            val seg = segment.trim { it == ' ' || it == '-' || it == '–' || it == '—' || it == ',' || it == ';' || it == ':' }
+            if (seg.isEmpty()) return true
+            val tag = matchVersionTag(seg)
+            if (tag != null) {
+                tags += tag
+                return true
+            }
+            return isNeutralSegment(seg, album)
+        }
+        var base = source
+        for (guard in 0 until 8) {
+            var replaced = false
+            base = BRACKET_RE.replace(base) { match ->
+                if (handle(match.groupValues[1])) {
+                    replaced = true
+                    " "
+                } else {
+                    match.value
+                }
+            }
+            if (!replaced) break
+        }
+        for (guard in 0 until 8) {
+            val match = TRAILING_DASH_RE.find(base) ?: break
+            if (handle(match.groupValues[1])) {
+                base = base.substring(0, match.range.first).trimEnd()
+            } else {
+                break
+            }
+        }
+        val trimmed = base.replace(Regex("""\s+"""), " ")
+            .trim { it == ' ' || it == '-' || it == '–' || it == '—' || it == ',' || it == ';' || it == ':' }
+        return TitleVersions(foldIdentity(trimmed), tags.toList())
+    }
+
+    fun titleIdentityKey(title: String?, album: Boolean = false): String {
+        val parsed = parseTitleVersions(title, album)
+        if (parsed.base.isEmpty() && parsed.tags.isEmpty()) return ""
+        return if (parsed.tags.isEmpty()) parsed.base else parsed.base + "|" + parsed.tags.joinToString("+")
+    }
+
+    fun titleBaseKey(title: String?): String {
+        val parsed = parseTitleVersions(title)
+        return parsed.base + "|" + parsed.tags.joinToString("+")
+    }
+
+    fun recordingKeys(artists: Collection<String>, title: String?): List<String> {
+        val titleKey = titleIdentityKey(title)
+        val names = artists.map { it.trim() }.filter { it.isNotEmpty() }
+        if (titleKey.isEmpty() || names.isEmpty()) return emptyList()
+        val keys = ArrayList<String>()
+        val seen = HashSet<String>()
+        fun add(artistKeys: List<String>) {
+            for (artistKey in artistKeys) {
+                val key = "$artistKey|$titleKey"
+                if (seen.add(key)) keys += key
+            }
+        }
+        if (names.size > 1) add(artistIdentityKeys(names.joinToString(", ")))
+        for (name in names) add(artistIdentityKeys(name))
+        return keys
+    }
+
+    fun normalizeIsrc(value: String?): String? {
+        val cleaned = value?.replace(Regex("[^A-Za-z0-9]"), "")?.uppercase(Locale.ROOT) ?: return null
+        return cleaned.takeIf { it.length == 12 }
+    }
+
+    fun durationCompatible(a: Long?, b: Long?): Boolean {
+        val first = a?.coerceAtLeast(0L) ?: 0L
+        val second = b?.coerceAtLeast(0L) ?: 0L
+        if (first <= 0L || second <= 0L) return true
+        val tolerance = maxOf(1500L, minOf(4000L, (0.02 * maxOf(first, second)).toLong()))
+        return kotlin.math.abs(first - second) <= tolerance
+    }
+
+    fun diceSimilarity(a: String, b: String): Double {
+        if (a == b) return 1.0
+        if (a.length < 2 || b.length < 2) return 0.0
+        val bigrams = HashMap<String, Int>()
+        for (i in 0 until a.length - 1) {
+            val gram = a.substring(i, i + 2)
+            bigrams[gram] = (bigrams[gram] ?: 0) + 1
+        }
+        var matches = 0
+        for (i in 0 until b.length - 1) {
+            val gram = b.substring(i, i + 2)
+            val count = bigrams[gram] ?: 0
+            if (count > 0) {
+                bigrams[gram] = count - 1
+                matches++
+            }
+        }
+        return (2.0 * matches) / ((a.length - 1) + (b.length - 1))
+    }
+
+    /**
+     * Identity match score between a local track and a cloud track, or 0 when they are
+     * different recordings. Strong identifiers win; distinct versions and far-apart
+     * durations are rejected; variant spellings score 90-110 and close artist spellings 80.
+     */
+    fun identityMatchScore(
+        localTitle: String?,
+        localArtists: List<String>,
+        localAlbumTitle: String?,
+        localDurationMs: Long,
+        localIsrc: String?,
+        cloudTitle: String?,
+        cloudArtists: List<String>,
+        cloudAlbumTitle: String?,
+        cloudDurationMs: Long,
+        cloudIsrc: String?,
+    ): Int {
+        val lIsrc = normalizeIsrc(localIsrc)
+        val cIsrc = normalizeIsrc(cloudIsrc)
+        if (lIsrc != null && cIsrc != null) {
+            if (lIsrc != cIsrc) return 0
+            return 120
+        }
+        val localVersions = parseTitleVersions(localTitle)
+        val cloudVersions = parseTitleVersions(cloudTitle)
+        if (localVersions.tags != cloudVersions.tags) return 0
+        if (localVersions.base.isEmpty() || localVersions.base != cloudVersions.base) return 0
+        if (!durationCompatible(localDurationMs, cloudDurationMs)) return 0
+        val localKeys = localArtists.flatMap { artistIdentityKeys(it) }.toSet()
+        val cloudKeys = cloudArtists.flatMap { artistIdentityKeys(it) }.toSet()
+        if (localKeys.any { it in cloudKeys }) {
+            val exactTitle = foldIdentity(localTitle) == foldIdentity(cloudTitle)
+            val albumMatch = foldIdentity(localAlbumTitle) == foldIdentity(cloudAlbumTitle)
+            return when {
+                exactTitle && albumMatch -> 110
+                exactTitle -> 100
+                else -> 90
+            }
+        }
+        if (localDurationMs <= 0L || cloudDurationMs <= 0L) return 0
+        val localPrimary = artistIdentityKeys(localArtists.firstOrNull()).firstOrNull() ?: return 0
+        val cloudPrimary = artistIdentityKeys(cloudArtists.firstOrNull()).firstOrNull() ?: return 0
+        val similarity = maxOf(
+            diceSimilarity(localPrimary, cloudPrimary),
+            diceSimilarity(localPrimary.replace(" ", ""), cloudPrimary.replace(" ", "")),
+        )
+        return if (similarity >= 0.92) 80 else 0
+    }
+
     private fun isWordCodePoint(cp: Int): Boolean =
         Character.isLetter(cp) || Character.isDigit(cp) ||
             Character.getType(cp) == Character.LETTER_NUMBER.toInt() ||
@@ -84,6 +406,9 @@ object CloudText {
         else -> false
     }
 }
+
+/** Parsed title: folded base plus sorted distinct-version tags (live/acoustic/remix/...). */
+data class TitleVersions(val base: String, val tags: List<String>)
 
 /** Cloud catalog snapshot fetched from `/v1/archive/{artists,albums,tracks}`. */
 data class CloudCatalog(
@@ -195,11 +520,12 @@ object CloudMerge {
         val id = cloudTrackId.trim()
         if (id.isEmpty()) return track
         if (!track.cloudTrackId.isNullOrBlank()) return track
+        val available = audioStatus.equals("available", ignoreCase = true)
         return track.copy(
             cloudTrackId = id,
             cloudArtistId = cloudArtistId?.trim()?.takeIf { it.isNotEmpty() } ?: track.cloudArtistId,
             cloudAlbumId = cloudAlbumId?.trim()?.takeIf { it.isNotEmpty() } ?: track.cloudAlbumId,
-            cloudAudioAvailable = false,
+            cloudAudioAvailable = available,
             cloudAudioStatus = audioStatus,
             cloudUpdatedAt = maxOf(track.cloudUpdatedAt, updatedAt.coerceAtLeast(0L)),
         )
@@ -439,19 +765,69 @@ object CloudMerge {
         val tracksByCloudId = HashMap<String, Int>()
         val tracksByIsrc = HashMap<String, Int>()
         val tracksByKey = HashMap<String, Int>()
-        for ((index, track) in data.tracks.withIndex()) {
+        val tracksByRecordingKey = HashMap<String, MutableList<Int>>()
+        val tracksByTitleBase = HashMap<String, MutableList<Int>>()
+        val matchedCloudByLocal = HashMap<Int, CloudTrackDto>()
+
+        fun registerLocalTrackIndexes(index: Int, track: Track) {
             track.cloudTrackId?.takeIf { it.isNotBlank() }?.let { tracksByCloudId.putIfAbsent(it, index) }
-            track.isrc?.trim()?.takeIf { it.isNotEmpty() }?.let { tracksByIsrc.putIfAbsent(it.uppercase(Locale.ROOT), index) }
+            track.isrc?.let { CloudText.normalizeIsrc(it) }?.let { tracksByIsrc.putIfAbsent(it, index) }
             val primaryArtist = track.artists.firstOrNull { it.name.isNotBlank() }?.name
             val key = trackKey(primaryArtist, track.albumTitle, track.title)
             if (CloudText.normalize(track.title).isNotEmpty()) tracksByKey.putIfAbsent(key, index)
+            val artistNames = track.artists.map { it.name }.filter { it.isNotBlank() }
+            for (recordingKey in CloudText.recordingKeys(artistNames, track.title)) {
+                tracksByRecordingKey.getOrPut(recordingKey) { ArrayList() }.add(index)
+            }
+            if (CloudText.titleBaseKey(track.title).isNotEmpty()) {
+                tracksByTitleBase.getOrPut(CloudText.titleBaseKey(track.title)) { ArrayList() }.add(index)
+            }
         }
+        for ((index, track) in data.tracks.withIndex()) registerLocalTrackIndexes(index, track)
 
         // ---- Tracks -------------------------------------------------------------------------------
         val resultTracks = data.tracks.toMutableList()
         val usedTrackIds = resultTracks.mapTo(HashSet()) { it.id }
         val claimedLocalIndexes = HashSet<Int>()
         val matchedLocalTrackIndexes = HashSet<Int>()
+
+        fun identityMatchFor(
+            cloud: CloudTrackDto,
+            cloudArtistNames: List<String>,
+            cloudAlbumTitle: String?,
+            includeClaimed: Boolean,
+        ): Int? {
+            val candidates = LinkedHashSet<Int>()
+            for (key in CloudText.recordingKeys(cloudArtistNames, cloud.title)) {
+                tracksByRecordingKey[key]?.let { candidates.addAll(it) }
+            }
+            tracksByTitleBase[CloudText.titleBaseKey(cloud.title)]?.let { candidates.addAll(it) }
+            var bestIndex: Int? = null
+            var bestScore = 0
+            for (index in candidates) {
+                if (index !in resultTracks.indices) continue
+                if (!includeClaimed && index in claimedLocalIndexes) continue
+                val local = resultTracks[index]
+                val localArtists = local.artists.map { it.name }.filter { it.isNotBlank() }
+                val score = CloudText.identityMatchScore(
+                    localTitle = local.title,
+                    localArtists = localArtists,
+                    localAlbumTitle = local.albumTitle,
+                    localDurationMs = local.durationMs,
+                    localIsrc = local.isrc,
+                    cloudTitle = cloud.title,
+                    cloudArtists = cloudArtistNames,
+                    cloudAlbumTitle = cloudAlbumTitle,
+                    cloudDurationMs = cloud.durationMs,
+                    cloudIsrc = cloud.isrc,
+                )
+                if (score > bestScore) {
+                    bestScore = score
+                    bestIndex = index
+                }
+            }
+            return bestIndex
+        }
         var tracksAdded = 0
         var tracksUpdated = 0
         var tracksUnchanged = 0
@@ -469,16 +845,61 @@ object CloudMerge {
             val trackArtistNames = cloud.artists.map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { listOfNotNull(cloudArtistNames[cloud.artistId]?.takeIf { it.isNotBlank() }) }
 
-            val isrcKey = cloud.isrc?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT)
+            val isrcKey = CloudText.normalizeIsrc(cloud.isrc)
             val primaryArtistName = trackArtistNames.firstOrNull()
-            val cloudKey = trackKey(primaryArtistName, cloudAlbum?.title, cloud.title)
+            val cloudAlbumTitleFallback = cloudAlbum?.title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: cloud.albumTitle?.trim()?.takeIf { it.isNotEmpty() }
+            val cloudKey = trackKey(primaryArtistName, cloudAlbumTitleFallback, cloud.title)
 
             var matchIndex = cloud.id.takeIf { it.isNotBlank() }?.let { tracksByCloudId[it] }
             if (matchIndex == null && isrcKey != null) {
                 matchIndex = tracksByIsrc[isrcKey]?.takeIf { it !in claimedLocalIndexes }
             }
             if (matchIndex == null && CloudText.normalize(cloud.title).isNotEmpty()) {
-                matchIndex = tracksByKey[cloudKey]?.takeIf { it !in claimedLocalIndexes }
+                val nameMatch = tracksByKey[cloudKey]?.takeIf { it !in claimedLocalIndexes }
+                if (nameMatch != null) {
+                    val localIsrc = CloudText.normalizeIsrc(resultTracks[nameMatch].isrc)
+                    // Exact names still must not merge conflicting recordings (different ISRC).
+                    if (localIsrc == null || isrcKey == null || localIsrc == isrcKey) {
+                        matchIndex = nameMatch
+                    }
+                }
+            }
+            if (matchIndex == null) {
+                matchIndex = identityMatchFor(
+                    cloud,
+                    trackArtistNames,
+                    cloudAlbumTitleFallback,
+                    includeClaimed = false,
+                )
+            }
+            if (matchIndex == null) {
+                // A second cloud doc for the same recording (another edition/variant):
+                // keep one local entry, preferring whichever doc has playable audio.
+                val claimedEquivalent = identityMatchFor(
+                    cloud,
+                    trackArtistNames,
+                    cloudAlbumTitleFallback,
+                    includeClaimed = true,
+                )
+                val previousCloud = claimedEquivalent?.let { matchedCloudByLocal[it] }
+                if (claimedEquivalent != null && previousCloud != null && previousCloud.id != cloud.id) {
+                    if (cloud.hasCloudAudio && !previousCloud.hasCloudAudio) {
+                        matchIndex = claimedEquivalent
+                    } else {
+                        cloud.id.takeIf { it.isNotBlank() }?.let { tracksByCloudId.putIfAbsent(it, claimedEquivalent) }
+                        continue
+                    }
+                }
+            }
+            if (matchIndex != null) {
+                val previousCloud = matchedCloudByLocal[matchIndex]
+                if (previousCloud != null && previousCloud.id != cloud.id &&
+                    !(cloud.hasCloudAudio && !previousCloud.hasCloudAudio)
+                ) {
+                    cloud.id.takeIf { it.isNotBlank() }?.let { tracksByCloudId.putIfAbsent(it, matchIndex) }
+                    continue
+                }
             }
 
             val mappedAlbumId = cloud.albumId?.takeIf { it.isNotBlank() }?.let { cloudAlbumLocalIdById[it] }
@@ -487,6 +908,7 @@ object CloudMerge {
             if (existing == null) {
                 val albumTitle = cloudAlbum?.title?.trim()?.takeIf { it.isNotEmpty() }
                     ?: cloudAlbumTitleById[cloud.albumId.orEmpty()]?.takeIf { it.isNotEmpty() }
+                    ?: cloud.albumTitle?.trim()?.takeIf { it.isNotEmpty() }
                     ?: UNKNOWN_ALBUM
                 val artists = trackArtistNames.map { name ->
                     ArtistRef(localArtistIdForName(name, fallbackId = null), name)
@@ -539,7 +961,10 @@ object CloudMerge {
                 addedOrder++
                 resultTracks += created
                 tracksAdded++
-                cloud.id.takeIf { it.isNotBlank() }?.let { tracksByCloudId.putIfAbsent(it, resultTracks.lastIndex) }
+                val newIndex = resultTracks.lastIndex
+                claimedLocalIndexes += newIndex
+                matchedCloudByLocal[newIndex] = cloud
+                registerLocalTrackIndexes(newIndex, created)
             } else {
                 val index = matchIndex
                 claimedLocalIndexes += index
@@ -554,7 +979,10 @@ object CloudMerge {
                 }.ifEmpty { existing.artists }
 
                 val cloudAlbumTitle = cloudAlbum?.title?.trim()?.takeIf { it.isNotEmpty() }
-                val finalAlbumTitle = cloudAlbumTitle ?: existing.albumTitle
+                val finalAlbumTitle = cloudAlbumTitle
+                    ?: existing.albumTitle.takeIf { it.isNotBlank() && it != UNKNOWN_ALBUM }
+                    ?: cloud.albumTitle?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: existing.albumTitle
                 val finalAlbumId = mappedAlbumId ?: existing.albumId
                     ?: AlbumIdentity.canonicalId(finalAlbumTitle, finalArtists.firstOrNull { it.name.isNotBlank() }?.name)
                 val genres = cloudAlbum?.genres?.cleanList().orEmpty()
@@ -596,6 +1024,8 @@ object CloudMerge {
                 } else {
                     tracksUnchanged++
                 }
+                matchedCloudByLocal[index] = cloud
+                registerLocalTrackIndexes(index, resultTracks[index])
             }
         }
 

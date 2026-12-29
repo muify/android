@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -64,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.download.SmartDownloadPhase
 import com.muify.app.download.SmartDownloadState
 import com.muify.app.model.DownloadStatus
@@ -104,6 +106,9 @@ fun MuifyTrackRow(
     swipeToQueueEnabled: Boolean = true,
 ) {
     val overlays = if (onLongClick == null) LocalOverlays.current else null
+    val strings = LocalStrings.current
+    val rtlSign = if (LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
+    val addToQueueLabel = strings["track_row.add_to_queue"]
     val interactionSource = remember { MutableInteractionSource() }
     val resolvedLongClick: () -> Unit = onLongClick ?: { overlays?.openTrackMenu(track) }
 
@@ -148,10 +153,11 @@ fun MuifyTrackRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .graphicsLayer { translationX = swipeOffset.floatValue }
-                .pointerInput(swipeToQueueEnabled) {
+                .graphicsLayer { translationX = swipeOffset.floatValue * rtlSign }
+                .pointerInput(swipeToQueueEnabled, rtlSign) {
                     if (swipeToQueueEnabled) {
                         detectTrackQueueSwipe(
+                            directionSign = rtlSign,
                             onDrag = { offsetPx ->
                                 swipeResetJob.value?.cancel()
                                 swipeOffset.floatValue = offsetPx
@@ -175,7 +181,7 @@ fun MuifyTrackRow(
                     // Swiping is gesture-only; expose the same action to accessibility services.
                     if (swipeToQueueEnabled) {
                         customActions = listOf(
-                            CustomAccessibilityAction("Add to queue") {
+                            CustomAccessibilityAction(addToQueueLabel) {
                                 latestAddToQueue(latestTrack)
                                 true
                             },
@@ -299,6 +305,7 @@ fun MuifyTrackRow(
  * dragged, including cancellation.
  */
 private suspend fun PointerInputScope.detectTrackQueueSwipe(
+    directionSign: Float = 1f,
     onDrag: (offsetPx: Float) -> Unit,
     onCommit: () -> Unit,
     onReset: () -> Unit,
@@ -322,7 +329,7 @@ private suspend fun PointerInputScope.detectTrackQueueSwipe(
                 if (!change.pressed) {
                     // A consumed up is a cancelled gesture, never a release.
                     if (axis == TrackQueueSwipe.Axis.Horizontal && !change.isConsumed) {
-                        totalX += change.positionChange().x
+                        totalX += (change.positionChange().x * directionSign)
                         releaseOffsetPx = TrackQueueSwipe.clampOffset(totalX, maxRevealPx)
                         change.consume()
                     }
@@ -330,7 +337,7 @@ private suspend fun PointerInputScope.detectTrackQueueSwipe(
                 }
                 if (axis == TrackQueueSwipe.Axis.Horizontal) {
                     if (change.isConsumed) break
-                    totalX += change.positionChange().x
+                    totalX += (change.positionChange().x * directionSign)
                     change.consume()
                     onDrag(TrackQueueSwipe.clampOffset(totalX, maxRevealPx))
                     continue
@@ -338,7 +345,7 @@ private suspend fun PointerInputScope.detectTrackQueueSwipe(
                 if (axis == TrackQueueSwipe.Axis.Vertical) break
                 // Still undecided: a consumed move means another recognizer (e.g. list scroll) won.
                 if (change.isConsumed) break
-                totalX += change.positionChange().x
+                totalX += (change.positionChange().x * directionSign)
                 totalY += change.positionChange().y
                 when (TrackQueueSwipe.decideAxis(totalX, totalY, touchSlop)) {
                     TrackQueueSwipe.Axis.Horizontal -> {
@@ -402,14 +409,14 @@ private fun TrackQueueSwipeReveal(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = null,
                         tint = MuifyColors.Green,
                         modifier = Modifier.size(22.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Queue",
+                        text = LocalStrings.current["track_row.queue"],
                         style = MuifyType.Chip,
                         color = MuifyColors.Green,
                         maxLines = 1,
@@ -431,6 +438,7 @@ private fun TrackRowTrailing(
     onDownloadClick: (() -> Unit)?,
     dragHandle: (@Composable () -> Unit)?,
 ) {
+    val strings = LocalStrings.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         val smartActive = smartDownload != null && smartDownload.isActive
         val smartFailed = smartDownload?.phase == SmartDownloadPhase.FAILED
@@ -455,7 +463,7 @@ private fun TrackRowTrailing(
 
         if (smartActive) {
             val progress = smartDownload?.progress
-            val label = smartDownload?.message?.takeIf { it.isNotBlank() } ?: "Finding best audio"
+            val label = smartDownload?.message?.takeIf { it.isNotBlank() } ?: strings["track_row.finding_best_audio"]
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -483,7 +491,7 @@ private fun TrackRowTrailing(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .semantics { contentDescription = "Downloading" },
+                    .semantics { contentDescription = strings["track_row.downloading"] },
                 contentAlignment = Alignment.Center,
             ) {
                 if (progress != null) {
@@ -506,7 +514,7 @@ private fun TrackRowTrailing(
             // Status only: failures are retried explicitly from the download screen or menu.
             TrackStatusIcon(
                 icon = Icons.Rounded.WarningAmber,
-                contentDescription = "Download failed",
+                contentDescription = strings["track_row.download_failed"],
                 tint = MuifyColors.Warning,
                 iconSize = 18.dp,
             )
@@ -514,40 +522,40 @@ private fun TrackRowTrailing(
             when (cloudState) {
                 TrackCloudUiState.LOCAL_DOWNLOADED -> TrackStatusIcon(
                     icon = Icons.Rounded.DownloadDone,
-                    contentDescription = "Downloaded",
+                    contentDescription = strings["track_row.downloaded"],
                     tint = MuifyColors.Green,
                     iconSize = 16.dp,
                 )
                 TrackCloudUiState.OFFLINE_DOWNLOADING -> TrackStatusSpinner(
-                    contentDescription = "Downloading for offline",
+                    contentDescription = strings["track_row.downloading_for_offline"],
                     size = 18.dp,
                     progress = cloudProgress?.coerceIn(0f, 1f),
                 )
                 TrackCloudUiState.OFFLINE_QUEUED -> TrackStatusIcon(
                     icon = Icons.Rounded.CloudDownload,
-                    contentDescription = "Queued for download",
+                    contentDescription = strings["track_row.queued_for_download"],
                     tint = MuifyColors.TextSecondary,
                     iconSize = 18.dp,
                 )
                 TrackCloudUiState.CLOUD_READY -> TrackStatusIcon(
                     icon = Icons.Rounded.Cloud,
-                    contentDescription = "Streams from cloud",
+                    contentDescription = strings["track_row.streams_from_cloud"],
                     tint = MuifyColors.Green,
                     iconSize = 18.dp,
                 )
                 TrackCloudUiState.CLOUD_ACQUIRING -> TrackStatusSpinner(
-                    contentDescription = "Getting audio from cloud",
+                    contentDescription = strings["track_row.getting_audio_from_cloud"],
                     size = 16.dp,
                 )
                 TrackCloudUiState.CLOUD_QUEUED -> TrackStatusIcon(
                     icon = Icons.Rounded.Schedule,
-                    contentDescription = "Queued in cloud",
+                    contentDescription = strings["track_row.queued_in_cloud"],
                     tint = MuifyColors.TextSecondary,
                     iconSize = 18.dp,
                 )
                 TrackCloudUiState.CLOUD_FAILED -> TrackStatusIcon(
                     icon = Icons.Rounded.WarningAmber,
-                    contentDescription = "Unavailable in cloud",
+                    contentDescription = strings["track_row.unavailable_in_cloud"],
                     tint = MuifyColors.Warning,
                     iconSize = 18.dp,
                 )
@@ -555,14 +563,14 @@ private fun TrackRowTrailing(
                     if (fallbackStatus && needsAudio) {
                         TrackStatusIcon(
                             icon = Icons.Rounded.CloudDownload,
-                            contentDescription = "Needs download",
+                            contentDescription = strings["track_row.needs_download"],
                             tint = MuifyColors.TextSecondary,
                             iconSize = 18.dp,
                         )
                     } else if (fallbackStatus && remoteDone) {
                         TrackStatusIcon(
                             icon = Icons.Rounded.DownloadDone,
-                            contentDescription = "Downloaded",
+                            contentDescription = strings["track_row.downloaded"],
                             tint = MuifyColors.Green,
                             iconSize = 16.dp,
                         )
@@ -592,7 +600,7 @@ private fun TrackRowTrailing(
         ) {
             IconButton48(
                 icon = Icons.Rounded.Download,
-                contentDescription = "Download ${track.title} to device",
+                contentDescription = strings.format("track_row.download_to_device", track.title),
                 onClick = downloadClick,
                 tint = MuifyColors.TextSecondary,
                 iconSize = 20.dp,
@@ -602,7 +610,7 @@ private fun TrackRowTrailing(
         dragHandle?.invoke()
         IconButton48(
             icon = Icons.Rounded.MoreHoriz,
-            contentDescription = "More options for ${track.title}",
+            contentDescription = strings.format("track_row.more_options_for", track.title),
             onClick = onMoreClick,
             iconSize = 22.dp,
         )

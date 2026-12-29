@@ -2,6 +2,9 @@ package com.muify.app.cloud
 
 import com.muify.app.data.LocalImportSource
 import com.muify.app.debug.Diagnostics
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.CloudArchiveState
 import com.muify.app.model.SourceKind
@@ -97,7 +100,11 @@ class CloudArchiveManager(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val tokens: CloudTokenProvider? = null,
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) : CloudAudioFetcher {
+    private val strings get() = stringsProvider()
+
     private val _progress = MutableStateFlow(CloudArchiveProgress())
     val progress: StateFlow<CloudArchiveProgress> = _progress.asStateFlow()
 
@@ -142,12 +149,12 @@ class CloudArchiveManager(
     suspend fun testConnection(rawUrl: String, rawToken: String): Boolean {
         val baseUrl = CloudUrls.normalizeBaseUrl(rawUrl)
         if (baseUrl == null) {
-            _messages.tryEmit(INVALID_URL_MESSAGE)
+            _messages.tryEmit(strings["cloud_manager.invalid_url"])
             return false
         }
         val token = rawToken.trim()
         if (token.isBlank()) {
-            _messages.tryEmit(TOKEN_REQUIRED_MESSAGE)
+            _messages.tryEmit(strings["cloud_manager.token_required"])
             return false
         }
         return try {
@@ -172,17 +179,21 @@ class CloudArchiveManager(
     suspend fun saveConfig(rawUrl: String, rawToken: String, enabled: Boolean): Boolean {
         val baseUrl = CloudUrls.normalizeBaseUrl(rawUrl)
         if (baseUrl == null) {
-            _messages.tryEmit(INVALID_URL_MESSAGE)
+            _messages.tryEmit(strings["cloud_manager.invalid_url"])
             return false
         }
         if (running.get()) {
-            _messages.tryEmit("Wait for the current cloud sync to finish before changing settings.")
+            _messages.tryEmit(strings["cloud_manager.wait_for_sync"])
             return false
         }
         val typedToken = rawToken.trim()
-        val activeToken = typedToken.ifBlank { repository.data.value.cloud.token }
+        val activeToken = when {
+            typedToken.isNotEmpty() -> typedToken
+            tokens != null -> tokens.currentToken()
+            else -> repository.data.value.cloud.token
+        }
         if (activeToken.isBlank()) {
-            _messages.tryEmit(TOKEN_REQUIRED_MESSAGE)
+            _messages.tryEmit(strings["cloud_manager.token_required"])
             return false
         }
         val snapshot = try {
@@ -201,18 +212,24 @@ class CloudArchiveManager(
             return false
         }
         if (running.get()) {
-            _messages.tryEmit("Wait for the current cloud sync to finish before changing settings.")
+            _messages.tryEmit(strings["cloud_manager.wait_for_sync"])
             return false
         }
+        // The manual API key lives in secure storage; the effective cloud token prefers the
+        // signed-in account session when one exists.
+        if (tokens != null && typedToken.isNotEmpty()) {
+            tokens.setManualToken(typedToken)
+        }
+        val effectiveToken = tokens?.currentToken() ?: activeToken
         var credentialsChanged = false
         withContext(io) {
             repository.updateCloudState { current ->
                 val changed = CloudUrls.normalizeBaseUrl(current.baseUrl) != baseUrl ||
-                    current.token != activeToken
+                    current.token != effectiveToken
                 credentialsChanged = changed
                 current.copy(
                     baseUrl = baseUrl,
-                    token = activeToken,
+                    token = effectiveToken,
                     enabled = enabled,
                     lastError = "",
                     lastStats = snapshot,
@@ -230,10 +247,10 @@ class CloudArchiveManager(
         }
         _messages.tryEmit(
             when {
-                typedToken.isNotEmpty() && enabled -> "Cloud archive connected — downloads enabled."
-                typedToken.isNotEmpty() -> "Cloud archive connected. Tap Sync now to merge the archive."
-                enabled -> "Cloud archive settings saved — downloads enabled."
-                else -> "Cloud archive settings saved."
+                typedToken.isNotEmpty() && enabled -> strings["cloud_manager.connected_downloads_enabled"]
+                typedToken.isNotEmpty() -> strings["cloud_manager.connected_sync_hint"]
+                enabled -> strings["cloud_manager.settings_saved_enabled"]
+                else -> strings["cloud_manager.settings_saved"]
             },
         )
         return true
@@ -243,7 +260,7 @@ class CloudArchiveManager(
     fun setEnabled(enabled: Boolean) {
         val current = repository.data.value.cloud
         if (enabled && current.token.isBlank()) {
-            _messages.tryEmit("Save your cloud archive token first.")
+            _messages.tryEmit(strings["cloud_manager.save_token_first"])
             return
         }
         if (current.enabled == enabled) return
@@ -256,9 +273,9 @@ class CloudArchiveManager(
         }
         _messages.tryEmit(
             if (enabled) {
-                "Cloud downloads enabled — missing tracks try Muify Cloud first."
+                strings["cloud_manager.downloads_enabled"]
             } else {
-                "Cloud downloads disabled — synced songs stay in your library."
+                strings["cloud_manager.downloads_disabled"]
             },
         )
     }
@@ -270,10 +287,11 @@ class CloudArchiveManager(
      */
     fun disconnect() {
         val current = repository.data.value.cloud
-        if (current.token.isBlank()) {
-            _messages.tryEmit("No cloud archive is connected")
+        if (current.token.isBlank() && tokens?.currentManualToken().isNullOrBlank()) {
+            _messages.tryEmit(strings["cloud_manager.not_connected"])
             return
         }
+        tokens?.clearManualToken()
         val myGeneration = generation.incrementAndGet()
         syncJob?.cancel()
         syncJob = null
@@ -282,14 +300,19 @@ class CloudArchiveManager(
         scope.launch(io) {
             repository.updateCloudState { state ->
                 if (generation.get() == myGeneration) {
-                    CloudArchiveState(baseUrl = state.baseUrl, enabled = false, lastStats = state.lastStats)
+                    CloudArchiveState(
+                        baseUrl = state.baseUrl,
+                        token = tokens?.currentToken().orEmpty(),
+                        enabled = false,
+                        lastStats = state.lastStats,
+                    )
                 } else {
                     state
                 }
             }
             if (generation.get() == myGeneration) {
                 _progress.value = CloudArchiveProgress()
-                _messages.tryEmit("Cloud archive disconnected — synced songs stay in your library")
+                _messages.tryEmit(strings["cloud_manager.disconnected"])
             }
         }
     }
@@ -359,16 +382,16 @@ class CloudArchiveManager(
         val state = repository.data.value.cloud
         val announceAlways = trigger == "manual" || trigger == "connect"
         if (state.token.isBlank()) {
-            if (trigger == "manual") _messages.tryEmit("Connect your cloud archive first.")
+            if (trigger == "manual") _messages.tryEmit(strings["cloud_manager.connect_first"])
             return null
         }
         val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl)
         if (baseUrl == null) {
-            if (announceAlways) _messages.tryEmit(INVALID_URL_MESSAGE)
+            if (announceAlways) _messages.tryEmit(strings["cloud_manager.invalid_url"])
             return null
         }
         if (!running.compareAndSet(false, true)) {
-            if (announceAlways) _messages.tryEmit("Cloud archive sync is already running")
+            if (announceAlways) _messages.tryEmit(strings["cloud_manager.sync_already_running"])
             return null
         }
         val myGeneration = generation.get()
@@ -392,6 +415,17 @@ class CloudArchiveManager(
         }
         syncJob = job
         return job
+    }
+
+    /**
+     * Reconciles the local library with the cloud archive after a Spotify backup restore or
+     * import, so restored tracks link to already-archived audio (including naming variants)
+     * without waiting for the periodic auto-sync.
+     */
+    fun requestSyncAfterImport() {
+        val state = repository.data.value.cloud
+        if (!state.enabled || state.token.isBlank()) return
+        syncNow(trigger = "import")
     }
 
     /**
@@ -483,19 +517,23 @@ class CloudArchiveManager(
     suspend fun enqueueArtist(artistId: String): Int {
         val state = repository.data.value.cloud
         if (state.token.isBlank()) {
-            _messages.tryEmit("Connect your cloud archive first.")
+            _messages.tryEmit(strings["cloud_manager.connect_first"])
             return 0
         }
         val baseUrl = CloudUrls.normalizeBaseUrl(state.baseUrl)
         if (baseUrl == null) {
-            _messages.tryEmit(INVALID_URL_MESSAGE)
+            _messages.tryEmit(strings["cloud_manager.invalid_url"])
             return 0
         }
         if (artistId.isBlank()) return 0
         return try {
             val result = withContext(io) { client.enqueueArtist(baseUrl, state.token, artistId) }
             _messages.tryEmit(
-                "Queued ${result.queued} ${if (result.queued == 1) "track" else "tracks"} for audio download on the cloud server",
+                strings.plural(
+                    result.queued,
+                    "cloud_manager.queued_tracks.one",
+                    "cloud_manager.queued_tracks.many",
+                ),
             )
             result.queued
         } catch (cancelled: CancellationException) {
@@ -543,18 +581,32 @@ class CloudArchiveManager(
                         album = albumName(latest.albumTitle),
                         title = latest.title,
                         trackId = cloudTrackId.takeIf { it.isNotEmpty() },
+                        isrc = latest.isrc,
+                        durationMs = latest.durationMs,
+                        artists = latest.artists.map { it.name },
                     )
                 }
                 if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
+                    val availableNow = requestAudioAvailable(result)
                     val returned = returnedCloudIds(result)
-                    if (unlinked) {
-                        val linkedId = linkUnlinkedTrack(latest.id, result)
-                        if (linkedId != null) {
-                            withContext(io) { applyOptimisticQueued(listOf(linkedId)) }
+                    if (availableNow) {
+                        val availableIds = returned.toMutableList()
+                        if (unlinked) {
+                            linkUnlinkedTrack(latest.id, result)?.let { availableIds += it }
+                        } else if (cloudTrackId.isNotEmpty()) {
+                            availableIds += cloudTrackId
                         }
-                    }
-                    if (returned.isNotEmpty() && addPendingStatusCloudIds(returned)) {
-                        refreshPoller(resetSchedule = true)
+                        applyAvailableNow(availableIds)
+                    } else {
+                        if (unlinked) {
+                            val linkedId = linkUnlinkedTrack(latest.id, result)
+                            if (linkedId != null) {
+                                withContext(io) { applyOptimisticQueued(listOf(linkedId)) }
+                            }
+                        }
+                        if (returned.isNotEmpty() && addPendingStatusCloudIds(returned)) {
+                            refreshPoller(resetSchedule = true)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -657,6 +709,8 @@ class CloudArchiveManager(
                 scope.launch {
                     val returnedIds = ArrayList<String>()
                     val failedLocalIds = LinkedHashSet<String>()
+                    val availableNowCloudIds = LinkedHashSet<String>()
+                    val availableNowLocalIds = LinkedHashSet<String>()
                     try {
                         if (newMissingLinkedCloudIds.isNotEmpty()) {
                             withContext(io) { applyOptimisticQueued(newMissingLinkedCloudIds) }
@@ -670,7 +724,14 @@ class CloudArchiveManager(
                                     artistName = artistName,
                                     albumTitle = albumTitle,
                                 )
-                                for ((_, result) in outcome.succeeded) returnedIds += returnedCloudIds(result)
+                                for ((track, result) in outcome.succeeded) {
+                                    val ids = returnedCloudIds(result)
+                                    returnedIds += ids
+                                    if (requestAudioAvailable(result)) {
+                                        availableNowCloudIds += ids
+                                        availableNowLocalIds += track.id
+                                    }
+                                }
                                 failedLocalIds += outcome.failedLocalIds
                             } else {
                                 val result = postBulkRequest(
@@ -697,16 +758,33 @@ class CloudArchiveManager(
                                 } else {
                                     returnedIds += returnedCloudIds(result)
                                     returnedIds += linkedId
+                                    if (requestAudioAvailable(result)) {
+                                        availableNowCloudIds += returnedCloudIds(result)
+                                        availableNowCloudIds += linkedId
+                                        availableNowLocalIds += track.id
+                                    }
                                 }
                             }
                             failedLocalIds += outcome.failedLocalIds
                         }
                         if (generation.get() == myGeneration && repository.data.value.cloud.token == token) {
-                            if (returnedIds.isNotEmpty()) {
-                                val uniqueReturned = returnedIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                            if (availableNowCloudIds.isNotEmpty()) {
+                                applyAvailableNow(availableNowCloudIds)
+                            }
+                            val availableSet = availableNowCloudIds.map { it.trim() }.toSet()
+                            val uniqueReturned = returnedIds
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() && it !in availableSet }
+                                .distinct()
+                            if (uniqueReturned.isNotEmpty()) {
                                 withContext(io) { applyOptimisticQueued(uniqueReturned) }
                                 if (addPendingStatusCloudIds(uniqueReturned)) {
                                     refreshPoller(resetSchedule = true)
+                                }
+                            }
+                            for (localId in availableNowLocalIds) {
+                                repository.data.value.track(localId)?.let { availableTrack ->
+                                    launchOfflineDownload(availableTrack)
                                 }
                             }
                             if (failedLocalIds.isNotEmpty()) {
@@ -1129,6 +1207,50 @@ class CloudArchiveManager(
         return ids
     }
 
+    /** True when the server already holds playable audio for this request result. */
+    private fun requestAudioAvailable(result: CloudDownloadRequestResultDto): Boolean =
+        result.audioAvailable ||
+            (result.kind == "track" && result.alreadyAvailable > 0 && result.queued == 0 && result.alreadyQueued == 0)
+
+    /**
+     * Marks cloud ids available immediately (from an `alreadyAvailable` request response), drops
+     * them from the pending status poller and persists — no waiting for the next 15 s poll.
+     */
+    private suspend fun applyAvailableNow(cloudIds: Collection<String>) {
+        val ids = cloudIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (ids.isEmpty()) return
+        val statuses = ids.map { id ->
+            CloudTrackStatusDto(
+                id = id,
+                found = true,
+                audioStatus = "available",
+                audioAvailable = true,
+                streamUrl = "/v1/tracks/$id/audio",
+            )
+        }
+        try {
+            repository.applyCloudTrackStatuses(statuses)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // The link itself still reflects availability; the next status poll can reconcile.
+        }
+        withContext(io) {
+            var changed = false
+            repository.updateCloudState { current ->
+                val next = current.pendingStatusTrackIds.filterNot { it.trim() in ids }
+                if (next == current.pendingStatusTrackIds) {
+                    current
+                } else {
+                    changed = true
+                    current.copy(pendingStatusTrackIds = next.distinct())
+                }
+            }
+            if (changed) repository.flushSyncState()
+        }
+        refreshPoller()
+    }
+
     private suspend fun linkUnlinkedTrack(
         localTrackId: String,
         result: CloudDownloadRequestResultDto,
@@ -1140,12 +1262,13 @@ class CloudArchiveManager(
         val cloudId = result.trackId?.trim()?.takeIf { it.isNotEmpty() }
             ?: result.trackIds.firstOrNull { it.isNotBlank() }?.trim()
             ?: return null
+        val available = requestAudioAvailable(result)
         val linked = repository.linkCloudTrack(
             localTrackId = localTrackId,
             cloudTrackId = cloudId,
             cloudArtistId = result.artistId,
             cloudAlbumId = result.albumId,
-            audioStatus = "queued",
+            audioStatus = if (available) "available" else "queued",
         ) ?: return null
         return linked.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() }
     }
@@ -1178,6 +1301,9 @@ class CloudArchiveManager(
                         album = albumTitle.ifBlank { albumName(track.albumTitle) },
                         title = track.title,
                         trackId = track.cloudTrackId?.trim()?.takeIf { it.isNotEmpty() },
+                        isrc = track.isrc,
+                        durationMs = track.durationMs,
+                        artists = track.artists.map { it.name },
                     )
                 }
                 succeeded += track to result
@@ -1260,14 +1386,20 @@ class CloudArchiveManager(
                     }
                     if (result.total > 0) {
                         _messages.tryEmit(
-                            "Queued ${result.total} ${if (result.total == 1) "artist" else "artists"} in the cloud archive",
+                            strings.plural(
+                                result.total,
+                                "cloud_manager.queued_artists.one",
+                                "cloud_manager.queued_artists.many",
+                            ),
                         )
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
                     synchronized(queueLock) { pendingQueueArtists.addAll(batch) }
-                    _messages.tryEmit("Couldn't queue artists in the cloud archive: ${safeErrorMessage(error)}")
+                    _messages.tryEmit(
+                        strings.format("cloud_manager.queue_artists_failed", safeErrorMessage(error)),
+                    )
                 }
             }
         }
@@ -1281,7 +1413,11 @@ class CloudArchiveManager(
     ): CloudArchiveProgress {
         if (!isCurrent(myGeneration, token)) throw CancellationException("Cloud connection changed")
         updateProgress(myGeneration) {
-            CloudArchiveProgress(running = true, phase = "Checking", message = "Checking the cloud archive…")
+            CloudArchiveProgress(
+                running = true,
+                phase = strings["cloud_manager.phase.checking"],
+                message = strings["cloud_manager.progress.checking"],
+            )
         }
         val stats = client.stats(baseUrl, token)
         val snapshot = stats.toSnapshot()
@@ -1310,11 +1446,15 @@ class CloudArchiveManager(
         val localCloudTrackIds = HashSet<String>()
         val localIsrcs = HashSet<String>()
         val localTrackIdentities = HashSet<String>()
+        val localRecordingDurations = HashMap<String, MutableList<Long>>()
         val localArtistKeys = HashSet<String>()
         val localAlbumKeys = HashSet<String>()
         for (track in libraryBefore) {
             track.cloudTrackId?.takeIf { it.isNotBlank() }?.let { localCloudTrackIds += it }
-            track.isrc?.trim()?.takeIf { it.isNotEmpty() }?.let { localIsrcs += it.uppercase(Locale.ROOT) }
+            track.isrc?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                localIsrcs += it.uppercase(Locale.ROOT)
+                CloudText.normalizeIsrc(it)?.let { normalized -> localIsrcs += normalized }
+            }
             val titleNorm = CloudText.normalize(track.title)
             if (titleNorm.isNotEmpty()) {
                 for (ref in track.artists) {
@@ -1322,6 +1462,10 @@ class CloudArchiveManager(
                         localTrackIdentities += CloudText.normalize(ref.name) + "|" + titleNorm
                     }
                 }
+            }
+            val localArtistNames = track.artists.map { it.name }.filter { it.isNotBlank() }
+            for (recordingKey in CloudText.recordingKeys(localArtistNames, track.title)) {
+                localRecordingDurations.getOrPut(recordingKey) { ArrayList() }.add(track.durationMs)
             }
             for (ref in track.artists) {
                 if (ref.name.isNotBlank()) localArtistKeys += CloudMerge.artistKey(ref.name)
@@ -1361,8 +1505,8 @@ class CloudArchiveManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = "Reading artists",
-                        message = "Reading cloud artists… ($count)",
+                        phase = strings["cloud_manager.phase.reading_artists"],
+                        message = strings.format("cloud_manager.progress.reading_artists", count),
                         artistsFetched = count,
                     )
                 }
@@ -1380,8 +1524,8 @@ class CloudArchiveManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = "Reading albums",
-                        message = "Reading cloud albums… ($count)",
+                        phase = strings["cloud_manager.phase.reading_albums"],
+                        message = strings.format("cloud_manager.progress.reading_albums", count),
                         artistsFetched = artistsFetched,
                         albumsFetched = count,
                     )
@@ -1391,13 +1535,23 @@ class CloudArchiveManager(
 
         fun cloudTrackRelevant(cloud: CloudTrackDto): Boolean {
             if (cloud.id.isNotBlank() && cloud.id in localCloudTrackIds) return true
-            val isrc = cloud.isrc?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT)
+            val isrc = CloudText.normalizeIsrc(cloud.isrc)
             if (isrc != null && isrc in localIsrcs) return true
             val titleNorm = CloudText.normalize(cloud.title)
-            if (titleNorm.isEmpty()) return false
             val names = cloud.artists.map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { listOfNotNull(cloudArtistNames[cloud.artistId]?.takeIf { it.isNotBlank() }) }
-            return names.any { name -> (CloudText.normalize(name) + "|" + titleNorm) in localTrackIdentities }
+            if (titleNorm.isNotEmpty() &&
+                names.any { name -> (CloudText.normalize(name) + "|" + titleNorm) in localTrackIdentities }
+            ) {
+                return true
+            }
+            // Naming-variant tolerant relevance: remaster/feat/edition/artist folding with a
+            // duration guard, so restored or variant-named local tracks still link to archive audio.
+            return CloudText.recordingKeys(names, cloud.title).any { key ->
+                localRecordingDurations[key]?.any { duration ->
+                    CloudText.durationCompatible(duration, cloud.durationMs)
+                } == true
+            }
         }
 
         val tracks = fetchAll(
@@ -1408,8 +1562,8 @@ class CloudArchiveManager(
                 updateProgress(myGeneration) {
                     it.copy(
                         running = true,
-                        phase = "Reading tracks",
-                        message = "Reading cloud tracks matching your library… ($count)",
+                        phase = strings["cloud_manager.phase.reading_tracks"],
+                        message = strings.format("cloud_manager.progress.reading_tracks", count),
                         artistsFetched = artistsFetched,
                         albumsFetched = albumsFetched,
                         tracksFetched = count,
@@ -1445,11 +1599,15 @@ class CloudArchiveManager(
         updateProgress(myGeneration) {
             it.copy(
                 running = true,
-                phase = "Merging",
+                phase = strings["cloud_manager.phase.merging"],
                 message = if (tracks.isEmpty()) {
-                    "No cloud changes match your library…"
+                    strings["cloud_manager.progress.no_changes"]
                 } else {
-                    "Merging ${tracks.size} matching cloud ${if (tracks.size == 1) "track" else "tracks"} into your library…"
+                    strings.plural(
+                        tracks.size,
+                        "cloud_manager.progress.merging.one",
+                        "cloud_manager.progress.merging.many",
+                    )
                 },
             )
         }
@@ -1463,7 +1621,7 @@ class CloudArchiveManager(
         updateProgress(myGeneration) {
             it.copy(
                 running = true,
-                phase = "Merged",
+                phase = strings["cloud_manager.phase.merged"],
                 message = mergeMessage(report),
                 tracksAdded = report.tracksAdded,
                 tracksUpdated = report.tracksUpdated,
@@ -1510,7 +1668,7 @@ class CloudArchiveManager(
         }
         return CloudArchiveProgress(
             running = false,
-            phase = "Done",
+            phase = strings["cloud_manager.phase.done"],
             message = summary,
             artistsFetched = artists.size,
             albumsFetched = albums.size,
@@ -1547,14 +1705,14 @@ class CloudArchiveManager(
                 throw CloudApiException(
                     statusCode = null,
                     errorCode = "incomplete_manifest",
-                    message = "The cloud archive manifest is too large to finish in one sync. Try again.",
+                    message = strings["cloud_manager.manifest_too_large"],
                 )
             }
             if (page.items.isEmpty() || next == cursor || !seenCursors.add(next)) {
                 throw CloudApiException(
                     statusCode = null,
                     errorCode = "incomplete_manifest",
-                    message = "The cloud archive sent an incomplete manifest. Try again.",
+                    message = strings["cloud_manager.manifest_incomplete"],
                 )
             }
             cursor = next
@@ -1594,7 +1752,7 @@ class CloudArchiveManager(
                 files = listOf(audioFile),
                 meta = LocalImportSource(
                     source = SourceKind.CLOUD,
-                    attribution = "Muify Cloud archive",
+                    attribution = strings["cloud_manager.attribution"],
                     attachTrackId = track.id,
                     strictAttach = true,
                     expectedDurationMs = 0L,
@@ -1621,7 +1779,7 @@ class CloudArchiveManager(
                         if (generation.get() != myGeneration || current.token != token) return@updateCloudState current
                         current.copy(
                             lastSyncAt = now(),
-                            lastSummary = "Cloud sync didn't finish",
+                            lastSummary = strings["cloud_manager.sync_didnt_finish"],
                             lastError = message,
                         )
                     }
@@ -1636,8 +1794,8 @@ class CloudArchiveManager(
         }
         return CloudArchiveProgress(
             running = false,
-            phase = "Error",
-            message = "Cloud sync didn't finish",
+            phase = strings["cloud_manager.phase.error"],
+            message = strings["cloud_manager.sync_didnt_finish"],
             error = message,
         )
     }
@@ -1671,35 +1829,109 @@ class CloudArchiveManager(
 
     private fun mergeMessage(report: CloudMergeReport): String {
         val parts = ArrayList<String>()
-        if (report.tracksAdded > 0) parts += "${report.tracksAdded} ${if (report.tracksAdded == 1) "track" else "tracks"} added"
-        if (report.tracksUpdated > 0) parts += "${report.tracksUpdated} updated"
-        if (report.artistsAdded > 0) parts += "${report.artistsAdded} ${if (report.artistsAdded == 1) "artist" else "artists"} added"
-        if (report.artistsUpdated > 0) parts += "${report.artistsUpdated} ${if (report.artistsUpdated == 1) "artist" else "artists"} updated"
-        if (report.albumsAdded > 0) parts += "${report.albumsAdded} ${if (report.albumsAdded == 1) "album" else "albums"} added"
-        if (report.albumsUpdated > 0) parts += "${report.albumsUpdated} ${if (report.albumsUpdated == 1) "album" else "albums"} updated"
-        return if (parts.isEmpty()) "Cloud archive up to date — nothing new to merge" else "Merged cloud archive: ${parts.joinToString(", ")}"
+        if (report.tracksAdded > 0) {
+            parts += strings.plural(
+                report.tracksAdded,
+                "cloud_manager.merge.tracks_added.one",
+                "cloud_manager.merge.tracks_added.many",
+            )
+        }
+        if (report.tracksUpdated > 0) {
+            parts += strings.format("cloud_manager.merge.tracks_updated", report.tracksUpdated)
+        }
+        if (report.artistsAdded > 0) {
+            parts += strings.plural(
+                report.artistsAdded,
+                "cloud_manager.merge.artists_added.one",
+                "cloud_manager.merge.artists_added.many",
+            )
+        }
+        if (report.artistsUpdated > 0) {
+            parts += strings.plural(
+                report.artistsUpdated,
+                "cloud_manager.merge.artists_updated.one",
+                "cloud_manager.merge.artists_updated.many",
+            )
+        }
+        if (report.albumsAdded > 0) {
+            parts += strings.plural(
+                report.albumsAdded,
+                "cloud_manager.merge.albums_added.one",
+                "cloud_manager.merge.albums_added.many",
+            )
+        }
+        if (report.albumsUpdated > 0) {
+            parts += strings.plural(
+                report.albumsUpdated,
+                "cloud_manager.merge.albums_updated.one",
+                "cloud_manager.merge.albums_updated.many",
+            )
+        }
+        return if (parts.isEmpty()) {
+            strings["cloud_manager.merge.nothing_new"]
+        } else {
+            strings.format(
+                "cloud_manager.merge.merged",
+                parts.joinToString(strings["cloud_manager.list_separator"]),
+            )
+        }
     }
 
     private fun buildSummary(report: CloudMergeReport): String {
         val parts = ArrayList<String>()
         if (report.hasChanges) {
             val change = ArrayList<String>()
-            if (report.tracksAdded > 0) change += "+${report.tracksAdded} ${if (report.tracksAdded == 1) "track" else "tracks"}"
-            if (report.tracksUpdated > 0) change += "${report.tracksUpdated} updated"
-            if (report.artistsAdded > 0) change += "${report.artistsAdded} ${if (report.artistsAdded == 1) "artist" else "artists"}"
-            if (report.artistsUpdated > 0) change += "${report.artistsUpdated} ${if (report.artistsUpdated == 1) "artist" else "artists"} updated"
-            if (report.albumsAdded > 0) change += "${report.albumsAdded} ${if (report.albumsAdded == 1) "album" else "albums"}"
-            if (report.albumsUpdated > 0) change += "${report.albumsUpdated} ${if (report.albumsUpdated == 1) "album" else "albums"} updated"
-            parts += "Cloud archive merged: ${change.joinToString(", ")}"
+            if (report.tracksAdded > 0) {
+                change += strings.plural(
+                    report.tracksAdded,
+                    "cloud_manager.summary.tracks_added.one",
+                    "cloud_manager.summary.tracks_added.many",
+                )
+            }
+            if (report.tracksUpdated > 0) {
+                change += strings.format("cloud_manager.summary.tracks_updated", report.tracksUpdated)
+            }
+            if (report.artistsAdded > 0) {
+                change += strings.plural(
+                    report.artistsAdded,
+                    "cloud_manager.summary.artists_added.one",
+                    "cloud_manager.summary.artists_added.many",
+                )
+            }
+            if (report.artistsUpdated > 0) {
+                change += strings.plural(
+                    report.artistsUpdated,
+                    "cloud_manager.summary.artists_updated.one",
+                    "cloud_manager.summary.artists_updated.many",
+                )
+            }
+            if (report.albumsAdded > 0) {
+                change += strings.plural(
+                    report.albumsAdded,
+                    "cloud_manager.summary.albums_added.one",
+                    "cloud_manager.summary.albums_added.many",
+                )
+            }
+            if (report.albumsUpdated > 0) {
+                change += strings.plural(
+                    report.albumsUpdated,
+                    "cloud_manager.summary.albums_updated.one",
+                    "cloud_manager.summary.albums_updated.many",
+                )
+            }
+            parts += strings.format(
+                "cloud_manager.summary.merged",
+                change.joinToString(strings["cloud_manager.list_separator"]),
+            )
         } else {
-            parts += "Cloud archive up to date"
+            parts += strings["cloud_manager.summary.up_to_date"]
         }
         return parts.joinToString(" · ")
     }
 
     private fun safeErrorMessage(error: Throwable): String = when (error) {
-        is CloudApiException -> error.message?.takeIf { it.isNotBlank() } ?: "Cloud request failed."
-        else -> "Cloud archive sync failed. Check the server URL and your connection."
+        is CloudApiException -> error.message?.takeIf { it.isNotBlank() } ?: strings["cloud_manager.request_failed"]
+        else -> strings["cloud_manager.sync_failed_check"]
     }
 
     companion object {
@@ -1718,7 +1950,5 @@ class CloudArchiveManager(
         private const val AUTO_SYNC_START_DELAY_MS = 2_000L
         private const val AUTO_SYNC_DEBOUNCE_MS = 1_200L
         private const val AUTO_SYNC_COOLDOWN_MS = 10 * 60 * 1000L
-        private const val INVALID_URL_MESSAGE = "Enter a valid cloud server URL, for example https://muify.example.com."
-        private const val TOKEN_REQUIRED_MESSAGE = "Enter your cloud archive token first."
     }
 }

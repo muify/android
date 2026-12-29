@@ -10,15 +10,21 @@ import androidx.lifecycle.viewModelScope
 import androidx.documentfile.provider.DocumentFile
 import com.muify.app.data.ImportException
 import com.muify.app.data.ImportSummary
+import com.muify.app.cloud.AccountCaptchaDto
+import com.muify.app.cloud.AccountConfigDto
+import com.muify.app.cloud.AccountState
 import com.muify.app.cloud.CloudArchiveProgress
 import com.muify.app.cloud.CloudOfflineDownloadState
 import com.muify.app.cloud.CloudPlayback
+import com.muify.app.cloud.DeviceLinkState
 import com.muify.app.di.AppContainer
 import com.muify.app.download.LegalSourceMatch
 import com.muify.app.download.SmartDownloadPhase
 import com.muify.app.download.SmartDownloadState
 import com.muify.app.download.SourceSearchState
 import com.muify.app.enrich.EnrichmentProgress
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.AppData
 import com.muify.app.model.ArtistRef
 import com.muify.app.model.DiscographyRelease
@@ -51,10 +57,12 @@ import com.muify.app.torrent.TorrentSourceKind
 import com.muify.app.torrent.TorrentTask
 import com.muify.app.torrent.TorrentTaskStatus
 import com.muify.app.torrent.TorrentUtils
+import com.muify.app.torrent.localizedLabel
 import com.muify.app.update.UpdateState
 import com.muify.app.ui.screens.detail.PLAYLIST_PAGE_SIZE
 import com.muify.app.ui.screens.detail.PlaylistPage
 import com.muify.app.ui.screens.detail.playlistPageSlice
+import com.muify.app.ui.util.playlistDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,6 +116,9 @@ data class TorrentPreviewState(
 )
 
 class MuifyViewModel(private val container: AppContainer) : ViewModel() {
+    private val strings: AppStrings
+        get() = stringsFor(container.repository.data.value.settings.language)
+
     val library: StateFlow<AppData> = container.repository.data
     val ready: StateFlow<Boolean> = container.repository.ready
     val player: StateFlow<PlayerState> = container.playback.state
@@ -132,6 +143,11 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     val cloudProgress: StateFlow<CloudArchiveProgress> = container.cloudArchive.progress
     val cloudOfflineStates: StateFlow<Map<String, CloudOfflineDownloadState>> =
         container.cloudArchive.offlineDownloadStates
+    val accountState: StateFlow<AccountState> = container.accountManager.state
+    val accountConfig: StateFlow<AccountConfigDto> = container.accountManager.config
+    val accountCaptcha: StateFlow<AccountCaptchaDto?> = container.accountManager.captcha
+    val accountNotice: StateFlow<String?> = container.accountManager.notice
+    val deviceLinkState: StateFlow<DeviceLinkState> = container.accountManager.deviceLink
     val updateState: StateFlow<UpdateState> = container.updates.state
 
     /** Foreground-only periodic update check; cancelled whenever the app leaves the foreground. */
@@ -223,11 +239,15 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     val selectedCount = task.selectedAudioFiles.size
                     val message = when {
                         task.importedCount > 0 && task.failedFiles.isNotEmpty() ->
-                            "Torrent imported ${task.importedCount} of $selectedCount files"
+                            strings.format("vm.torrent.import.partial", task.importedCount, selectedCount)
                         task.importedCount > 0 ->
-                            "Torrent complete — added ${task.importedCount} ${if (task.importedCount == 1) "track" else "tracks"} to your library"
-                        task.failedFiles.isNotEmpty() -> "Torrent files couldn't be read as audio"
-                        else -> "Torrent complete — already in your library"
+                            strings.plural(
+                                task.importedCount,
+                                "vm.torrent.import.complete.one",
+                                "vm.torrent.import.complete.many",
+                            )
+                        task.failedFiles.isNotEmpty() -> strings["vm.torrent.import.failed"]
+                        else -> strings["vm.torrent.import.already"]
                     }
                     showMessage(message)
                     autoEnrichTracks(task.importedTrackIds)
@@ -249,6 +269,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             container.telegramSync.startMonitoring()
             // Cloud archive: a quiet cooldown-gated sync on startup/resume while enabled.
             container.cloudArchive.startMonitoring()
+            // Cloud account: restore a saved session (/v1/auth/me) and load auth capabilities.
+            container.accountManager.restoreSession()
+            container.accountManager.refreshConfig()
             // Check GitHub Releases once a day (silent when offline).
             container.updates.checkIfDue()
             if (library.value.syncedFolders.isNotEmpty()) {
@@ -274,9 +297,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val name = runCatching { DocumentFile.fromTreeUri(container.appContext, uri)?.name }.getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
-            ?: "Phone folder"
+            ?: strings["vm.folder.phone_default"]
         val folder = container.repository.addSyncedFolder(uri.toString(), name)
-        showMessage("Syncing “${folder.name}”…")
+        showMessage(strings.format("vm.folder.syncing", folder.name))
         container.folderSync.syncFolder(folder.id)
     }
 
@@ -326,7 +349,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun removeSyncedFolder(folderId: String) {
         container.repository.removeSyncedFolder(folderId)
-        showMessage("Folder sync removed")
+        showMessage(strings["vm.folder.sync_removed"])
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -339,11 +362,13 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val input = rawToken.trim()
         if (input.isEmpty()) {
             showMessage(
-                if (library.value.telegram.token.isNotBlank()) {
-                    "Paste a new bot token to replace the saved one."
-                } else {
-                    "Paste your BotFather bot token first."
-                },
+                strings[
+                    if (library.value.telegram.token.isNotBlank()) {
+                        "vm.telegram.token_replace"
+                    } else {
+                        "vm.telegram.token_paste"
+                    },
+                ],
             )
             return
         }
@@ -357,7 +382,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                showMessage("Couldn't connect that bot token. Try again.")
+                showMessage(strings["vm.telegram.connect_failed"])
             } finally {
                 _telegramConnecting.value = false
             }
@@ -389,7 +414,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                showMessage("Couldn't connect to the cloud archive. Try again.")
+                showMessage(strings["vm.cloud.connect_failed"])
             } finally {
                 _cloudConnecting.value = false
             }
@@ -401,6 +426,43 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun syncCloudArchive() = container.cloudArchive.syncNow(trigger = "manual")
 
     fun disconnectCloud() = container.cloudArchive.disconnect()
+
+    // ---------------------------------------------------------------------------------------------
+    // Muify Cloud account
+    // ---------------------------------------------------------------------------------------------
+
+    fun accountLogin(
+        email: String,
+        password: String,
+        captchaId: String? = null,
+        captchaAnswer: String? = null,
+    ) = container.accountManager.login(email, password, captchaId, captchaAnswer)
+
+    fun accountRegister(
+        email: String,
+        password: String,
+        captchaId: String,
+        captchaAnswer: String,
+        displayName: String? = null,
+    ) = container.accountManager.register(email, password, captchaId, captchaAnswer, displayName)
+
+    fun refreshAccountCaptcha() = container.accountManager.refreshCaptcha()
+
+    fun clearAccountCaptcha() = container.accountManager.clearCaptcha()
+
+    fun clearAccountNotice() = container.accountManager.clearNotice()
+
+    fun startAccountDeviceFlow() = container.accountManager.startDeviceFlow()
+
+    fun cancelAccountDeviceFlow() = container.accountManager.cancelDeviceFlow()
+
+    fun accountLogout() = container.accountManager.logout()
+
+    fun refreshAccountMe() = container.accountManager.refreshMe()
+
+    fun refreshAccountConfig() = container.accountManager.refreshConfig()
+
+    fun saveAccountServerUrl(rawUrl: String): Boolean = container.accountManager.setBaseUrl(rawUrl)
 
     // ---------------------------------------------------------------------------------------------
     // In-app updates (GitHub Releases)
@@ -508,7 +570,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     ) {
         val playable = tracks.filter { canPlay(it) }
         if (playable.isEmpty()) {
-            showMessage("No downloaded tracks here yet.")
+            showMessage(strings["vm.play.no_downloads"])
             return
         }
         val start = if (shuffle && randomStart) {
@@ -529,7 +591,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun playCollection(tracks: List<Track>, contextName: String, contextId: String, shuffled: Boolean) {
         val playable = tracks.filter { canPlay(it) }
         if (playable.isEmpty()) {
-            showMessage("No downloaded tracks here yet.")
+            showMessage(strings["vm.play.no_downloads"])
             return
         }
         val start = if (shuffled) playable.random().id else playable.first().id
@@ -549,7 +611,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val tracks = data.tracksFor(playlist)
         val isLiked = playlist.isLiked || playlist.id == MuifyIds.LIKED_PLAYLIST
         val contextId = if (isLiked) "liked" else "playlist:${playlist.id}"
-        playCollection(tracks, if (isLiked) "Liked Songs" else playlist.name, contextId, shuffled)
+        playCollection(tracks, if (isLiked) strings["vm.liked_songs"] else playlistDisplayName(playlist, strings), contextId, shuffled)
     }
 
     /** Plays [trackId] in the context of the whole playlist, even when only its page is visible. */
@@ -559,7 +621,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val track = data.track(trackId) ?: return
         if (!canPlay(track)) return
         val isLiked = playlist.isLiked || playlist.id == MuifyIds.LIKED_PLAYLIST
-        val contextName = if (isLiked) "Liked Songs" else playlist.name
+        val contextName = if (isLiked) strings["vm.liked_songs"] else playlistDisplayName(playlist, strings)
         val contextId = if (isLiked) "liked" else "playlist:${playlist.id}"
         playTrackInContext(track, data.tracksFor(playlist), contextName, contextId)
     }
@@ -626,7 +688,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun playLiked(shuffled: Boolean = false) {
         val liked = library.value.likedPlaylist ?: return
-        playCollection(library.value.tracksFor(liked), "Liked Songs", "liked", shuffled)
+        playCollection(library.value.tracksFor(liked), strings["vm.liked_songs"], "liked", shuffled)
     }
 
     fun playAlbum(albumId: String, shuffled: Boolean = false) {
@@ -647,7 +709,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun playArchiveItem(item: ArchiveItem, startTrackId: String? = null) {
         val playable = item.tracks.filter { hasLocalAudio(it) }
         if (playable.isEmpty()) {
-            showMessage("Download a track first to play this release.")
+            showMessage(strings["vm.play.download_first"])
             return
         }
         val start = startTrackId?.takeIf { id -> playable.any { it.id == id } } ?: playable.first().id
@@ -670,25 +732,25 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun playNext(track: Track) {
         if (!canPlay(track)) {
-            showMessage("Download this track before adding it to the queue.")
+            showMessage(strings["vm.queue.download_first"])
             return
         }
         if (container.playback.playNext(track)) {
-            showMessage("Added to queue")
+            showMessage(strings["vm.queue.added"])
         } else {
-            showMessage("Couldn't add that track to the queue.")
+            showMessage(strings["vm.queue.add_failed"])
         }
     }
 
     fun addToQueue(track: Track) {
         if (!canPlay(track)) {
-            showMessage("Download this track before adding it to the queue.")
+            showMessage(strings["vm.queue.download_first"])
             return
         }
         if (container.playback.addToQueue(track)) {
-            showMessage("Added to queue")
+            showMessage(strings["vm.queue.added"])
         } else {
-            showMessage("Couldn't add that track to the queue.")
+            showMessage(strings["vm.queue.add_failed"])
         }
     }
 
@@ -696,7 +758,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun removeFromQueue(uid: String) {
         container.playback.removeQueueEntry(uid)
-        showMessage("Removed from queue")
+        showMessage(strings["vm.queue.removed"])
     }
 
     fun moveQueueEntry(fromIndex: Int, toIndex: Int) = container.playback.moveQueueEntry(fromIndex, toIndex)
@@ -705,7 +767,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val state = player.value
         val manualUpcoming = state.upcoming.any { it.origin != com.muify.app.playback.QueueOrigin.CONTEXT }
         container.playback.clearManualQueue()
-        if (manualUpcoming) showMessage("Queue cleared")
+        if (manualUpcoming) showMessage(strings["vm.queue.cleared"])
     }
 
     fun stopAndDismissPlayer() {
@@ -723,8 +785,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val nowLiked = container.repository.toggleLike(trackId)
         if (nowLiked) container.cloudArchive.queueArtistsForTracks(listOf(track))
         showMessage(
-            if (nowLiked) "Added to Liked Songs" else "Removed from Liked Songs",
-            actionLabel = "Undo",
+            strings[if (nowLiked) "vm.like.added" else "vm.like.removed"],
+            actionLabel = strings["vm.undo"],
         ) { container.repository.setLiked(trackId, wasLiked) }
     }
 
@@ -738,7 +800,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun deletePlaylist(id: String) {
         val name = playlistName(id) ?: return
         container.repository.deletePlaylist(id)
-        showMessage("Deleted “$name”")
+        showMessage(strings.format("vm.playlist.deleted", name))
     }
 
     fun setPinned(id: String, pinned: Boolean) {
@@ -746,7 +808,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             val alreadyPinned = isPinned(id)
             val pinnedCount = library.value.playlists.count { it.pinned && !it.isLiked }
             if (!alreadyPinned && pinnedCount >= MAX_PINS) {
-                showMessage("You can only pin up to 4 items. Unpin one first.")
+                showMessage(strings.format("vm.playlist.pin_limit", MAX_PINS))
                 return
             }
         }
@@ -761,7 +823,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             return
         }
         container.repository.addTrackToPlaylist(playlistId, trackId)
-        showMessage("Added to ${playlist.name}")
+        showMessage(strings.format("vm.playlist.added_to", playlistDisplayName(playlist, strings)))
     }
 
     fun removeFromPlaylist(playlistId: String, index: Int) {
@@ -771,9 +833,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             toggleLike(trackId)
             return
         }
-        val name = playlist.name
+        val name = playlistDisplayName(playlist, strings)
         container.repository.removeTrackAt(playlistId, index)
-        showMessage("Removed from $name", actionLabel = "Undo") {
+        showMessage(strings.format("vm.playlist.removed_from", name), actionLabel = strings["vm.undo"]) {
             container.repository.addTracksToPlaylist(playlistId, listOf(trackId), position = index)
         }
     }
@@ -895,17 +957,17 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun downloadTrack(track: Track): Boolean {
         if (hasLocalAudio(track)) {
-            showMessage("Already downloaded")
+            showMessage(strings["vm.download.already_downloaded"])
             return false
         }
         val url = track.downloadUrl ?: track.sourceUrl?.takeIf { track.source == SourceKind.DIRECT }
         if (url.isNullOrBlank()) {
-            showMessage("No download link is available for this track.")
+            showMessage(strings["vm.download.no_link"])
             return false
         }
         container.cloudArchive.queueArtistsForTracks(listOf(track))
         container.downloads.enqueue(track, url, sourceLabel(track.source))
-        showMessage("Download started")
+        showMessage(strings["vm.download.started"])
         return true
     }
 
@@ -913,18 +975,28 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val entries = tracks.filter { !hasLocalAudio(it) }
             .mapNotNull { track -> track.downloadUrl?.let { track to it } }
         if (entries.isEmpty()) {
-            showMessage("Nothing to download.")
+            showMessage(strings["vm.download.nothing"])
             return
         }
         container.cloudArchive.queueArtistsForTracks(entries.map { it.first })
         container.downloads.enqueueAll(entries, sourceLabel)
-        showMessage(if (entries.size == 1) "Download started" else "Downloading ${entries.size} tracks")
+        showMessage(
+            if (entries.size == 1) {
+                strings["vm.download.started"]
+            } else {
+                strings.plural(
+                    entries.size,
+                    "vm.download.downloading_tracks.one",
+                    "vm.download.downloading_tracks.many",
+                )
+            },
+        )
     }
 
     fun enqueueAlbumDownload(item: ArchiveItem) {
         val entries = item.tracks.filter { !hasLocalAudio(it) }.mapNotNull { track -> track.downloadUrl?.let { track to it } }
         if (entries.isEmpty()) {
-            showMessage("No downloadable MP3 tracks in this release.")
+            showMessage(strings["vm.download.no_mp3"])
             return
         }
         container.cloudArchive.queueArtists(
@@ -933,8 +1005,14 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 item.tracks.forEach { track -> addAll(track.artists.map { it.name }) }
             },
         )
-        container.downloads.enqueueAll(entries, "Internet Archive")
-        showMessage("Downloading ${entries.size} tracks")
+        container.downloads.enqueueAll(entries, sourceLabel(SourceKind.ARCHIVE))
+        showMessage(
+            strings.plural(
+                entries.size,
+                "vm.download.downloading_tracks.one",
+                "vm.download.downloading_tracks.many",
+            ),
+        )
     }
 
     fun cancelDownload(trackId: String) = container.downloads.cancel(trackId)
@@ -948,11 +1026,15 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun pauseAllDownloads() {
         viewModelScope.launch {
             val count = runCatching { container.smartDownloads.pauseAll() }.getOrElse { error ->
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't pause downloads.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.download.pause_failed"])
                 return@launch
             }
             showMessage(
-                if (count > 0) "Paused ${countNoun(count, "download")}" else "No active downloads to pause",
+                if (count > 0) {
+                    strings.plural(count, "vm.download.paused.one", "vm.download.paused.many")
+                } else {
+                    strings["vm.download.pause_none"]
+                },
             )
         }
     }
@@ -961,14 +1043,16 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun resumeAllDownloads() {
         viewModelScope.launch {
             val count = runCatching { container.smartDownloads.resumeAll() }.getOrElse { error ->
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't resume downloads.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.download.resume_failed"])
                 return@launch
             }
             when {
-                count > 0 -> showMessage("Resumed ${countNoun(count, "download")}")
+                count > 0 -> showMessage(
+                    strings.plural(count, "vm.download.resumed.one", "vm.download.resumed.many"),
+                )
                 hasPausedDownloadWork() ->
-                    showMessage("Couldn't resume downloads. Connect to Wi-Fi or turn off Wi-Fi-only in Settings.")
-                else -> showMessage("No paused downloads to resume")
+                    showMessage(strings["vm.download.resume_wifi"])
+                else -> showMessage(strings["vm.download.resume_none"])
             }
         }
     }
@@ -977,11 +1061,15 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun stopAllDownloads() {
         viewModelScope.launch {
             val count = runCatching { container.smartDownloads.stopAll() }.getOrElse { error ->
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't stop downloads.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.download.stop_failed"])
                 return@launch
             }
             showMessage(
-                if (count > 0) "Stopped ${countNoun(count, "download")}" else "No active downloads to stop",
+                if (count > 0) {
+                    strings.plural(count, "vm.download.stopped.one", "vm.download.stopped.many")
+                } else {
+                    strings["vm.download.stop_none"]
+                },
             )
         }
     }
@@ -991,16 +1079,13 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             torrents.value.any { it.status == TorrentTaskStatus.PAUSED } ||
             smartDownloadStates.value.values.any { it.phase == SmartDownloadPhase.PAUSED }
 
-    private fun countNoun(count: Int, singular: String): String =
-        "$count $singular" + if (count == 1) "" else "s"
-
     fun removeDownload(trackId: String) {
         val track = library.value.track(trackId) ?: return
         val url = track.downloadUrl
         container.repository.removeDownload(trackId)
         showMessage(
-            "Removed download",
-            actionLabel = if (url != null) "Undo" else null,
+            strings["vm.download.removed"],
+            actionLabel = if (url != null) strings["vm.undo"] else null,
             action = if (url != null) {
                 { container.downloads.enqueue(track.copy(audioPath = null), url, sourceLabel(track.source)) }
             } else null,
@@ -1010,7 +1095,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun deleteTrack(trackId: String) {
         val track = library.value.track(trackId) ?: return
         container.repository.deleteTrack(trackId)
-        showMessage("Deleted “${track.title}”")
+        showMessage(strings.format("vm.track.deleted", track.title))
     }
 
     /**
@@ -1024,10 +1109,10 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         album: String,
         attachTrackId: String? = null,
     ): String? {
-        val httpUrl = url.trim().toHttpUrlOrNull() ?: return "Enter a valid https:// audio link."
-        if (!httpUrl.isHttps) return "Only https:// links are supported."
-        if (isPrivateHost(httpUrl.host)) return "Local network and private addresses aren't allowed."
-        if (!httpUrl.username.isEmpty() || !httpUrl.password.isEmpty()) return "Links with embedded credentials aren't allowed."
+        val httpUrl = url.trim().toHttpUrlOrNull() ?: return strings["vm.url.invalid"]
+        if (!httpUrl.isHttps) return strings["vm.url.https_only"]
+        if (isPrivateHost(httpUrl.host)) return strings["vm.url.private_host"]
+        if (!httpUrl.username.isEmpty() || !httpUrl.password.isEmpty()) return strings["vm.url.credentials"]
         val cleanUrl = httpUrl.newBuilder().fragment(null).build().toString()
 
         val existing = attachTrackId?.let { library.value.track(it) }
@@ -1037,14 +1122,14 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             val normalized = cleanUrl.trimEnd('/')
             val id = stableId("url", normalized)
             val artistName = artist.trim().ifBlank { UNKNOWN_ARTIST }
-            val albumName = album.trim().ifBlank { "Singles" }
+            val albumName = album.trim().ifBlank { strings["vm.url.fallback_album"] }
             val fallbackTitle = httpUrl.pathSegments.lastOrNull().orEmpty()
                 .substringBeforeLast('.')
                 .replace('_', ' ')
                 .replace('-', ' ')
                 .replace(Regex("\\s+"), " ")
                 .trim()
-                .ifBlank { "Untitled Track" }
+                .ifBlank { strings["vm.url.fallback_title"] }
             Track(
                 id = id,
                 title = title.trim().ifBlank { fallbackTitle },
@@ -1059,8 +1144,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 addedAt = System.currentTimeMillis(),
             )
         }
-        container.downloads.enqueue(track, cleanUrl, "Direct link")
-        showMessage("Download started")
+        container.downloads.enqueue(track, cleanUrl, sourceLabel(SourceKind.DIRECT))
+        showMessage(strings["vm.download.started"])
         return null
     }
 
@@ -1085,11 +1170,11 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun sourceLabel(source: String): String = when (source) {
-        SourceKind.ARCHIVE -> "Internet Archive"
-        SourceKind.DIRECT -> "Direct link"
-        SourceKind.CATALOG -> "Catalog"
-        SourceKind.CLOUD -> "Muify Cloud"
-        else -> "Download"
+        SourceKind.ARCHIVE -> strings["vm.source.archive"]
+        SourceKind.DIRECT -> strings["vm.source.direct"]
+        SourceKind.CATALOG -> strings["vm.source.catalog"]
+        SourceKind.CLOUD -> strings["vm.source.cloud"]
+        else -> strings["vm.source.download"]
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1109,7 +1194,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             _sourceSearch.value = SourceSearchState(
                 trackId = trackId,
                 searching = false,
-                error = "This track isn't in your library anymore.",
+                error = strings["vm.sources.track_missing"],
                 searchedAt = System.currentTimeMillis(),
             )
             return
@@ -1136,7 +1221,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     searching = false,
                     matches = emptyList(),
                     error = error.message?.takeIf { it.isNotBlank() }
-                        ?: "Couldn't reach the licensed sources. Check your connection and try again.",
+                        ?: strings["vm.sources.unreachable"],
                     searchedAt = System.currentTimeMillis(),
                 )
             } finally {
@@ -1159,11 +1244,11 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun downloadLegalMatch(trackId: String, match: LegalSourceMatch) {
         val existing = library.value.track(trackId) ?: return
         if (hasLocalAudio(existing)) {
-            showMessage("Already on this device")
+            showMessage(strings["vm.sources.already_local"])
             return
         }
         if (!match.pinAllowed) {
-            showMessage("This candidate is not an exact match, so it was not pinned.")
+            showMessage(strings["vm.sources.not_exact"])
             return
         }
         val archiveTrack = match.archiveTrack
@@ -1177,8 +1262,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             coverUrl = existing.coverUrl ?: archiveTrack.coverUrl,
             year = existing.year ?: archiveTrack.year,
         )
-        container.downloads.enqueue(attached, url, "Internet Archive")
-        showMessage("Download started — exact match pinned (${legalMatchPercent(match.match)}%)")
+        container.downloads.enqueue(attached, url, sourceLabel(SourceKind.ARCHIVE))
+        showMessage(strings.format("vm.sources.pinned_started", legalMatchPercent(match.match)))
     }
 
     private fun legalMatchPercent(result: TrackMatchResult): Int {
@@ -1212,7 +1297,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun enrichPlaylist(playlistId: String, force: Boolean = true) = container.enricher.enrichPlaylist(playlistId, force)
     fun enrichTrack(trackId: String, force: Boolean = false) {
         container.enricher.enrichTrack(trackId, force)
-        showMessage(if (force) "Refreshing metadata…" else "Finding metadata…")
+        showMessage(strings[if (force) "vm.enrich.refreshing" else "vm.enrich.finding"])
     }
 
     fun cancelEnrichment() = container.enricher.cancel()
@@ -1310,7 +1395,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     /** Torrent features stay installed but are off unless enabled in Music sources settings. */
     private fun requireTorrentsEnabled(): Boolean {
         if (library.value.settings.torrentsEnabled) return true
-        showMessage("Torrents are off. Turn on “Enable torrents” in Settings → Music sources to use them.")
+        showMessage(strings["vm.torrent.enable_hint"])
         return false
     }
 
@@ -1345,7 +1430,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 ensureActive()
                 if (torrentPreviewToken != token) return@launch
                 pendingTorrentBytes = bytes
-                pendingTorrentPreview = preview.copy(suggestedOrigin = name?.takeIf { it.isNotBlank() }?.let { "Torrent file" } ?: preview.suggestedOrigin)
+                pendingTorrentPreview = preview.copy(suggestedOrigin = name?.takeIf { it.isNotBlank() }?.let { strings["vm.torrent.origin.file"] } ?: preview.suggestedOrigin)
                 _torrentPreview.value = TorrentPreviewState(preview = pendingTorrentPreview, fileName = name)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1363,13 +1448,13 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val input = rawInput.trim()
         val token = beginTorrentPreview()
         if (input.isEmpty()) {
-            _torrentPreview.value = TorrentPreviewState(error = "Paste a magnet link or .torrent URL first.")
+            _torrentPreview.value = TorrentPreviewState(error = strings["vm.torrent.preview.empty"])
             return
         }
         if (input.startsWith("magnet:", ignoreCase = true)) {
             val hash = TorrentUtils.extractMagnetInfoHash(input)
             if (hash == null) {
-                _torrentPreview.value = TorrentPreviewState(error = "That magnet link doesn't contain a supported BitTorrent v1 info hash (urn:btih).")
+                _torrentPreview.value = TorrentPreviewState(error = strings["vm.torrent.preview.bad_magnet"])
                 return
             }
             val preview = TorrentPreview(
@@ -1378,14 +1463,14 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 infoHash = hash,
                 magnetUri = input,
                 sourceUri = input,
-                suggestedOrigin = "Magnet link",
+                suggestedOrigin = strings["vm.torrent.origin.magnet"],
             )
             pendingTorrentPreview = preview
             _torrentPreview.value = TorrentPreviewState(preview = preview)
             return
         }
         if (!TorrentUtils.isTorrentUrl(input)) {
-            _torrentPreview.value = TorrentPreviewState(error = "Enter a magnet link (magnet:?xt=urn:btih:…) or an https:// link to a .torrent file.")
+            _torrentPreview.value = TorrentPreviewState(error = strings["vm.torrent.preview.invalid_input"])
             return
         }
         torrentPreviewJob = viewModelScope.launch {
@@ -1418,13 +1503,13 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         val preview = pendingTorrentPreview ?: _torrentPreview.value.preview ?: return
         val bytes = pendingTorrentBytes
         if (preview.sourceKind != TorrentSourceKind.MAGNET && bytes == null) {
-            _torrentPreview.update { it.copy(error = "The .torrent data is missing. Choose the file or link again.") }
+            _torrentPreview.update { it.copy(error = strings["vm.torrent.missing_data"]) }
             return
         }
         val audioIndices = preview.audioFiles.map { it.index }.toSet()
         val selection = selectedFileIndices.filter { it in audioIndices }.toSet()
         if (preview.metadataAvailable && selection.isEmpty()) {
-            _torrentPreview.update { it.copy(error = "Select at least one audio file.") }
+            _torrentPreview.update { it.copy(error = strings["vm.torrent.select_audio"]) }
             return
         }
         if (preview.sourceKind == TorrentSourceKind.MAGNET && preview.metadataAvailable) {
@@ -1445,12 +1530,12 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     attachTrackId = preview.attachTrackId,
                 )
                 clearTorrentPreview()
-                showMessage("Torrent download started")
+                showMessage(strings["vm.torrent.started"])
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 _torrentPreview.update {
-                    it.copy(loading = false, error = error.message?.takeIf { msg -> msg.isNotBlank() } ?: "Couldn't start that torrent.")
+                    it.copy(loading = false, error = error.message?.takeIf { msg -> msg.isNotBlank() } ?: strings["vm.torrent.start_failed"])
                 }
             }
         }
@@ -1477,18 +1562,18 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             return
         }
         if (hasLocalAudio(existing)) {
-            showMessage("Already on this device")
+            showMessage(strings["vm.sources.already_local"])
             onFailed()
             return
         }
         if (!match.pinAllowed) {
-            showMessage("This candidate is not an exact match, so it was not pinned.")
+            showMessage(strings["vm.sources.not_exact"])
             onFailed()
             return
         }
         val identifier = match.itemIdentifier.ifBlank { match.itemPageUrl.trimEnd('/').substringAfterLast('/') }
         if (identifier.isBlank()) {
-            showMessage("This match has no Internet Archive item identifier.")
+            showMessage(strings["vm.torrent.no_item_id"])
             onFailed()
             return
         }
@@ -1502,7 +1587,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 val audioIndices = inspected.files.filter { it.audio }.map { it.index }.toSet()
                 val selection = preferred.filter { it in audioIndices }.toSet().ifEmpty { TorrentUtils.defaultSelection(inspected.files) }
                 if (selection.isEmpty()) {
-                    showMessage("The Internet Archive torrent has no audio files for this release.")
+                    showMessage(strings["vm.torrent.archive_no_audio"])
                     onFailed()
                     return@launch
                 }
@@ -1510,7 +1595,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 val preview = inspected.copy(
                     sourceKind = TorrentSourceKind.TORRENT_URL,
                     sourceUri = torrentUrl,
-                    suggestedOrigin = "Internet Archive",
+                    suggestedOrigin = sourceLabel(SourceKind.ARCHIVE),
                     licenseLabel = match.itemLicenseLabel,
                     licenseUrl = match.itemLicenseUrl,
                     sourcePageUrl = match.itemPageUrl,
@@ -1521,7 +1606,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     preview = preview,
                     torrentBytes = bytes,
                     selectedFileIndices = selection,
-                    originLabel = "Internet Archive",
+                    originLabel = sourceLabel(SourceKind.ARCHIVE),
                     licenseLabel = preview.licenseLabel,
                     licenseUrl = preview.licenseUrl,
                     sourcePageUrl = preview.sourcePageUrl,
@@ -1529,12 +1614,12 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     attachTrackId = attachId,
                     sourceKindOverride = TorrentSourceKind.TORRENT_URL,
                 )
-                showMessage("Torrent download started — exact match pinned")
+                showMessage(strings["vm.torrent.started_pinned"])
                 onStarted()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't start the Internet Archive torrent.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.archive_start_failed"])
                 onFailed()
             }
         }
@@ -1545,7 +1630,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         if (!requireTorrentsEnabled()) return
         val query = rawQuery.trim()
         if (query.isEmpty()) {
-            showMessage("Type an artist, album or track to search torrents.")
+            showMessage(strings["vm.torrent.search.empty_query"])
             return
         }
         torrentSearchJob?.cancel()
@@ -1570,7 +1655,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 _torrentSearch.value = TorrentSearchState(
                     query = query,
                     searching = false,
-                    errors = listOf(error.message?.takeIf { it.isNotBlank() } ?: "Torrent search failed."),
+                    errors = listOf(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.search.failed"]),
                     searchedAt = System.currentTimeMillis(),
                 )
             } finally {
@@ -1593,16 +1678,16 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         if (existing != null && (existing.isActive || existing.status == TorrentTaskStatus.PAUSED || existing.status == TorrentTaskStatus.COMPLETED)) {
             showMessage(
                 when {
-                    existing.status == TorrentTaskStatus.COMPLETED -> "That torrent is already in your library"
-                    existing.isActive -> "That torrent is already downloading"
-                    else -> "That torrent is paused — resume it below"
+                    existing.status == TorrentTaskStatus.COMPLETED -> strings["vm.torrent.search.in_library"]
+                    existing.isActive -> strings["vm.torrent.search.downloading"]
+                    else -> strings["vm.torrent.search.paused"]
                 },
             )
             return
         }
         val magnet = hit.magnetUri?.takeIf { TorrentUtils.isValidMagnet(it) }
         if (magnet == null && hit.torrentUrl.isNullOrBlank()) {
-            showMessage("This result doesn't include a magnet or .torrent link.")
+            showMessage(strings["vm.torrent.search.no_link"])
             return
         }
         viewModelScope.launch {
@@ -1622,7 +1707,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                         originLabel = hit.providerName,
                         sourcePageUrl = hit.sourceUrl,
                     )
-                    showMessage("Torrent download started · ${hit.quality.label}")
+                    showMessage(strings.format("vm.torrent.search.started_quality", hit.quality.localizedLabel(strings)))
                 } else {
                     val torrentUrl = hit.torrentUrl.orEmpty()
                     val bytes = withContext(Dispatchers.IO) { fetchTorrentUrl(torrentUrl).bytes }
@@ -1634,7 +1719,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     )
                     val selection = TorrentUtils.defaultSelection(inspected.files)
                     if (selection.isEmpty()) {
-                        showMessage("That torrent has no audio files.")
+                        showMessage(strings["vm.torrent.search.no_audio"])
                         return@launch
                     }
                     container.torrents.addTorrent(
@@ -1645,12 +1730,12 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                         sourcePageUrl = hit.sourceUrl,
                         sourceKindOverride = TorrentSourceKind.TORRENT_URL,
                     )
-                    showMessage("Torrent download started · ${hit.quality.label}")
+                    showMessage(strings.format("vm.torrent.search.started_quality", hit.quality.localizedLabel(strings)))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't start that torrent.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.start_failed"])
             }
         }
     }
@@ -1658,21 +1743,21 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun pauseTorrentTask(taskId: String) {
         viewModelScope.launch {
             runCatching { container.torrents.pauseTask(taskId) }
-                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: "Couldn't pause that torrent.") }
+                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: strings["vm.torrent.pause_failed"]) }
         }
     }
 
     fun resumeTorrentTask(taskId: String) {
         viewModelScope.launch {
             runCatching { container.torrents.resumeTask(taskId) }
-                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: "Couldn't resume that torrent.") }
+                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: strings["vm.torrent.resume_failed"]) }
         }
     }
 
     fun retryTorrentTask(taskId: String) {
         viewModelScope.launch {
             runCatching { container.torrents.retryTask(taskId) }
-                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: "Couldn't retry that torrent.") }
+                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: strings["vm.torrent.retry_failed"]) }
         }
     }
 
@@ -1684,24 +1769,32 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun pauseAllTorrents() {
         viewModelScope.launch {
             val count = runCatching { container.torrents.pauseAllActive() }.getOrElse { error ->
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't pause torrents.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.pause_all_failed"])
                 return@launch
             }
-            showMessage(if (count > 0) "Paused ${countNoun(count, "torrent")}" else "No active torrents to pause")
+            showMessage(
+                if (count > 0) {
+                    strings.plural(count, "vm.torrent.paused.one", "vm.torrent.paused.many")
+                } else {
+                    strings["vm.torrent.pause_none"]
+                },
+            )
         }
     }
 
     fun resumeAllTorrents() {
         viewModelScope.launch {
             val count = runCatching { container.torrents.resumeAllPaused() }.getOrElse { error ->
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't resume torrents.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.resume_all_failed"])
                 return@launch
             }
             when {
-                count > 0 -> showMessage("Resumed ${countNoun(count, "torrent")}")
+                count > 0 -> showMessage(
+                    strings.plural(count, "vm.torrent.resumed.one", "vm.torrent.resumed.many"),
+                )
                 torrents.value.any { it.status == TorrentTaskStatus.PAUSED } ->
-                    showMessage("Couldn't resume torrents. Connect to Wi-Fi or turn off Wi-Fi-only in Settings.")
-                else -> showMessage("No paused torrents to resume")
+                    showMessage(strings["vm.torrent.resume_wifi"])
+                else -> showMessage(strings["vm.torrent.resume_none"])
             }
         }
     }
@@ -1709,17 +1802,23 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun stopAllTorrents() {
         viewModelScope.launch {
             val count = runCatching { container.torrents.stopAllActive(includePaused = true) }.getOrElse { error ->
-                showMessage(error.message?.takeIf { it.isNotBlank() } ?: "Couldn't stop torrents.")
+                showMessage(error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.stop_all_failed"])
                 return@launch
             }
-            showMessage(if (count > 0) "Stopped ${countNoun(count, "torrent")}" else "No active torrents to stop")
+            showMessage(
+                if (count > 0) {
+                    strings.plural(count, "vm.torrent.stopped.one", "vm.torrent.stopped.many")
+                } else {
+                    strings["vm.torrent.stop_none"]
+                },
+            )
         }
     }
 
     fun setTorrentFiles(taskId: String, selectedFileIndices: Set<Int>) {
         viewModelScope.launch {
             runCatching { container.torrents.setSelectedFiles(taskId, selectedFileIndices) }
-                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: "Couldn't change the selected files.") }
+                .onFailure { showMessage(it.message?.takeIf { msg -> msg.isNotBlank() } ?: strings["vm.torrent.files_failed"]) }
         }
     }
 
@@ -1730,16 +1829,19 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }.getOrNull()
-        val stream = resolver.openInputStream(uri) ?: throw IOException("Couldn't open that file.")
+        val stream = resolver.openInputStream(uri) ?: throw IOException(strings["vm.torrent.file_open_failed"])
         val bytes = stream.use { readLimitedBytes(it, MAX_TORRENT_BYTES) }
         return bytes to name
     }
 
     private fun fetchTorrentUrl(rawUrl: String): TorrentDownloadData {
-        val httpUrl = rawUrl.trim().toHttpUrlOrNull() ?: throw IllegalArgumentException("Enter a valid https:// .torrent link.")
-        if (!httpUrl.isHttps) throw IllegalArgumentException("Only https:// .torrent links are supported.")
-        if (isPrivateHost(httpUrl.host)) throw IllegalArgumentException("Local network and private addresses aren't allowed.")
-        if (!httpUrl.username.isEmpty() || !httpUrl.password.isEmpty()) throw IllegalArgumentException("Links with embedded credentials aren't allowed.")
+        val httpUrl = rawUrl.trim().toHttpUrlOrNull()
+            ?: throw IllegalArgumentException(strings["vm.torrent.url_invalid"])
+        if (!httpUrl.isHttps) throw IllegalArgumentException(strings["vm.torrent.url_https_only"])
+        if (isPrivateHost(httpUrl.host)) throw IllegalArgumentException(strings["vm.url.private_host"])
+        if (!httpUrl.username.isEmpty() || !httpUrl.password.isEmpty()) {
+            throw IllegalArgumentException(strings["vm.url.credentials"])
+        }
         val cleanUrl = httpUrl.newBuilder().fragment(null).build().toString()
         val request = Request.Builder()
             .url(cleanUrl)
@@ -1748,19 +1850,23 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             .build()
         container.httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Couldn't fetch that .torrent link (HTTP ${response.code}).")
+                throw IOException(strings.format("vm.torrent.fetch_http", response.code))
             }
             val type = response.header("Content-Type").orEmpty().lowercase()
             if (type.contains("text/html")) {
-                throw IOException("That link is a web page, not a .torrent file.")
+                throw IOException(strings["vm.torrent.fetch_html"])
             }
-            val body = response.body ?: throw IOException("The server sent an empty response.")
+            val body = response.body ?: throw IOException(strings["vm.torrent.fetch_empty"])
             if (body.contentLength() > MAX_TORRENT_BYTES) {
-                throw IllegalArgumentException("That .torrent file is too large (max 5 MB).")
+                throw IllegalArgumentException(strings.format("vm.torrent.too_large", MAX_TORRENT_BYTES / (1024 * 1024)))
             }
             val bytes = body.byteStream().use { readLimitedBytes(it, MAX_TORRENT_BYTES) }
             val host = httpUrl.host.lowercase()
-            val origin = if (host == "archive.org" || host.endsWith(".archive.org")) "Internet Archive" else "Torrent link"
+            val origin = if (host == "archive.org" || host.endsWith(".archive.org")) {
+                strings["vm.source.archive"]
+            } else {
+                strings["vm.torrent.origin.link"]
+            }
             return TorrentDownloadData(bytes, cleanUrl, host, origin)
         }
     }
@@ -1773,15 +1879,19 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             val read = input.read(buffer)
             if (read < 0) break
             total += read
-            if (total > maxBytes) throw IllegalArgumentException("That .torrent file is too large (max 5 MB).")
+            if (total > maxBytes) {
+                throw IllegalArgumentException(strings.format("vm.torrent.too_large", MAX_TORRENT_BYTES / (1024 * 1024)))
+            }
             out.write(buffer, 0, read)
         }
         return out.toByteArray()
     }
 
     private fun friendlyTorrentPreviewError(error: Throwable): String = when (error) {
-        is IllegalArgumentException, is IOException -> error.message?.takeIf { it.isNotBlank() } ?: "That torrent couldn't be read."
-        else -> error.message?.takeIf { it.isNotBlank() } ?: "That torrent couldn't be read. Check the file or link and try again."
+        is IllegalArgumentException, is IOException ->
+            error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.unreadable"]
+        else ->
+            error.message?.takeIf { it.isNotBlank() } ?: strings["vm.torrent.unreadable_retry"]
     }
 
     private data class TorrentDownloadData(
@@ -1798,29 +1908,36 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun importBackupDocuments(uris: List<Uri>) {
         if (uris.isEmpty()) return
         if (_importing.value) {
-            showMessage("Another import is still running.")
+            showMessage(strings["vm.import.running"])
             return
         }
         viewModelScope.launch {
             _importing.value = true
             val idsBefore = library.value.tracks.mapTo(HashSet()) { it.id }
+            val tracksBefore = library.value.tracks.associateBy { it.id }
             runCatching { container.repository.importDocuments(uris) }
                 .onSuccess { summary ->
                     showMessage(importSummaryText(summary))
                     val newTracks = library.value.tracks.filter { it.id !in idsBefore }
+                    val restoredTracks = if (summary.tracksUpdated > 0) {
+                        library.value.tracks.filter { track -> tracksBefore[track.id] != track }
+                    } else {
+                        newTracks
+                    }
                     autoEnrichTracks(newTracks.map { it.id })
-                    val addedArtists = newTracks
+                    val addedArtists = restoredTracks
                         .flatMap { it.artists }
                         .map { it.name }
                         .distinct()
                     if (addedArtists.isNotEmpty()) container.cloudArchive.queueArtists(addedArtists)
+                    if (summary.totalTracks > 0) container.cloudArchive.requestSyncAfterImport()
                 }
                 .onFailure { error ->
                     val message = when (error) {
                         is ImportException -> error.message
-                        else -> "Couldn't import that file. Make sure it's a Muify bundle or Spotify export JSON."
+                        else -> strings["vm.import.unsupported"]
                     }
-                    showMessage(message ?: "Import failed.")
+                    showMessage(message ?: strings["vm.import.failed"])
                 }
             _importing.value = false
         }
@@ -1829,7 +1946,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun importAudioFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         if (_importing.value) {
-            showMessage("Another import is still running.")
+            showMessage(strings["vm.import.running"])
             return
         }
         viewModelScope.launch {
@@ -1846,14 +1963,26 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
                     }
                     when {
                         result.importedCount > 0 && result.failedCount == 0 ->
-                            showMessage("Added ${result.importedCount} ${if (result.importedCount == 1) "track" else "tracks"} to Local Files")
+                            showMessage(
+                                strings.plural(
+                                    result.importedCount,
+                                    "vm.import.added.one",
+                                    "vm.import.added.many",
+                                ),
+                            )
                         result.importedCount > 0 && result.failedCount > 0 ->
-                            showMessage("Added ${result.importedCount}, couldn't read ${result.failedCount} ${if (result.failedCount == 1) "file" else "files"}")
-                        else -> showMessage("Those files couldn't be read as audio.")
+                            showMessage(
+                                strings.format(
+                                    if (result.failedCount == 1) "vm.import.partial.one" else "vm.import.partial.many",
+                                    result.importedCount,
+                                    result.failedCount,
+                                ),
+                            )
+                        else -> showMessage(strings["vm.import.audio_failed"])
                     }
                 }
                 .onFailure { error ->
-                    showMessage(error.message ?: "Couldn't import those files.")
+                    showMessage(error.message ?: strings["vm.import.files_failed"])
                 }
             _importing.value = false
         }
@@ -1884,16 +2013,32 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun importSummaryText(summary: ImportSummary): String {
         if (summary.tracksAdded == 0 && summary.tracksUpdated == 0 && summary.playlistsAdded == 0 && summary.playlistsUpdated == 0) {
-            return "Nothing new to import"
+            return strings["vm.import.nothing_new"]
         }
         val parts = buildList {
             val newPlaylists = summary.playlistsAdded
-            if (newPlaylists > 0) add("$newPlaylists ${if (newPlaylists == 1) "playlist" else "playlists"}")
+            if (newPlaylists > 0) {
+                add(strings.plural(newPlaylists, "common.count.playlist.one", "common.count.playlist.many"))
+            }
             val newTracks = summary.tracksAdded
-            if (newTracks > 0) add("$newTracks ${if (newTracks == 1) "track" else "tracks"}")
-            if (summary.playlistsUpdated > 0 && newPlaylists == 0) add("${summary.playlistsUpdated} playlists updated")
+            if (newTracks > 0) {
+                add(strings.plural(newTracks, "common.count.track.one", "common.count.track.many"))
+            }
+            if (summary.playlistsUpdated > 0 && newPlaylists == 0) {
+                add(
+                    strings.plural(
+                        summary.playlistsUpdated,
+                        "vm.import.summary.playlists_updated.one",
+                        "vm.import.summary.playlists_updated.many",
+                    ),
+                )
+            }
         }
-        return if (parts.isEmpty()) "Import complete" else "Imported ${parts.joinToString(" and ")}"
+        return if (parts.isEmpty()) {
+            strings["vm.import.summary.complete"]
+        } else {
+            strings.format("vm.import.summary.imported", parts.joinToString(strings["vm.import.summary.join"]))
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

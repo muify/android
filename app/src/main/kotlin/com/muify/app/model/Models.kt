@@ -1,6 +1,8 @@
 package com.muify.app.model
 
+import com.muify.app.i18n.AppLanguage
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.security.MessageDigest
 
 /** Origin of a track in the local library. */
@@ -154,6 +156,11 @@ data class Playlist(
 
 @Serializable
 data class Settings(
+    /**
+     * UI language code: "fa" (Persian, default) or "en" (English). Persisted in library.json so
+     * the choice survives app updates; missing values from older libraries default to Persian.
+     */
+    val language: String = AppLanguage.DEFAULT,
     val downloadOverWifiOnly: Boolean = true,
     /** Cosmetic preference for future lossy sources: "normal", "high", "very_high". */
     val downloadQuality: String = "high",
@@ -178,6 +185,24 @@ data class Settings(
     /** Opt-in on-device diagnostics logging (crashes, playback and cloud-sync events). */
     val debugLoggingEnabled: Boolean = false,
 )
+
+/** Sanitizes persisted settings: unknown language codes fall back to the default (fa). */
+fun Settings.normalized(): Settings {
+    val normalizedLanguage = AppLanguage.normalize(language)
+    return if (normalizedLanguage == language) this else copy(language = normalizedLanguage)
+}
+
+/**
+ * Applies a partial settings transform on top of [this] snapshot (copy-based, so every field not
+ * touched by [transform] — including [Settings.language] — is preserved) and normalizes the
+ * result. Used by Repository updates, backup restore and merge paths so partial updates never
+ * clobber unrelated settings.
+ */
+fun Settings.patched(transform: (Settings) -> Settings): Settings = transform(this).normalized()
+
+/** Merges two settings snapshots by keeping every field of [base] and taking only [language] from [incoming]. */
+fun Settings.withLanguageFrom(incoming: Settings): Settings =
+    if (incoming.language == language) this else copy(language = AppLanguage.normalize(incoming.language))
 
 // ------------------------------------------------------------------------------------------------
 // Enrichment profiles and bundles
@@ -469,12 +494,15 @@ data class CloudStatsSnapshot(
 
 /**
  * Muify Cloud archive settings and last-run state persisted in library.json. Every field has a
- * default so libraries written before cloud support still deserialize. [token] stays in
- * app-private storage and is only ever sent to [baseUrl] as a Bearer token.
+ * default so libraries written before cloud support still deserialize. [token] is transient:
+ * it is never serialized into library.json or sync_state.json; the effective bearer token is
+ * supplied at runtime by [com.muify.app.cloud.CloudTokenProvider] from AndroidKeyStore-backed
+ * secure storage and is only ever sent to [baseUrl] in the Authorization header.
  */
 @Serializable
 data class CloudArchiveState(
     val baseUrl: String = DEFAULT_CLOUD_BASE_URL,
+    @Transient
     val token: String = "",
     /**
      * Use the cloud archive for missing downloads and sync its available audio. Defaults to on:

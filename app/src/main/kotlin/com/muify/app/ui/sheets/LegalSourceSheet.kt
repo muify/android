@@ -40,8 +40,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muify.app.download.LegalSourceMatch
 import com.muify.app.download.SourceSearchState
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Track
-import com.muify.app.model.UNKNOWN_ALBUM
 import com.muify.app.search.MatchVerdict
 import com.muify.app.search.TrackMatchResult
 import com.muify.app.ui.LocalOverlays
@@ -69,6 +70,7 @@ fun LegalSourceSheet(
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
     val search by vm.sourceSearch.collectAsStateWithLifecycle()
+    val s = LocalStrings.current
     val track = library.track(trackId)
     if (track == null) {
         LaunchedEffect(trackId) { onDismiss() }
@@ -90,11 +92,11 @@ fun LegalSourceSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SheetHeader(title = "Find exact licensed source", onClose = onDismiss)
+            SheetHeader(title = s["legal.title"], onClose = onDismiss)
             TrackSummaryCard(track)
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Muify matches title, primary artist, album, duration, year and version tags against licensed sources only. Remixes, live, acoustic, demo, covers and remaster mismatches are rejected. Nothing from unofficial bots or streaming rippers is searched.",
+                text = s["legal.intro"],
                 style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp),
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -118,7 +120,7 @@ fun LegalSourceSheet(
 
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Only downloads from licensed sources. Commercial recordings may have no legal match; Muify never fills that gap from unofficial sources.",
+                text = s["legal.footer"],
                 style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 17.sp),
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -127,8 +129,13 @@ fun LegalSourceSheet(
     }
 }
 
+/** Falls back to the localized "Unknown Artist" label instead of the model's English constant. */
+private fun Track.localizedArtistLine(s: AppStrings): String =
+    artists.joinToString(", ") { it.name }.ifBlank { s["common.unknown_artist"] }
+
 @Composable
 private fun TrackSummaryCard(track: Track) {
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -154,7 +161,7 @@ private fun TrackSummaryCard(track: Track) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = track.artistLine,
+                text = track.localizedArtistLine(s),
                 style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -162,7 +169,7 @@ private fun TrackSummaryCard(track: Track) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "${track.albumTitle.ifBlank { UNKNOWN_ALBUM }} • ${track.durationLabel}",
+                text = "${track.albumTitle.ifBlank { s["common.unknown_album"] }} • ${track.durationLabel}",
                 style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -174,6 +181,7 @@ private fun TrackSummaryCard(track: Track) {
 
 @Composable
 private fun SearchingBlock(track: Track) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -187,14 +195,14 @@ private fun SearchingBlock(track: Track) {
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "Comparing metadata on licensed sources…",
+            text = s["legal.searching"],
             style = MuifyType.BodySmall.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
             color = MuifyColors.TextPrimary,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "“${track.title}” by ${track.artistLine}",
+            text = s.format("legal.searching.track", track.title, track.localizedArtistLine(s)),
             style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 17.sp),
             color = MuifyColors.TextSecondary,
             textAlign = TextAlign.Center,
@@ -209,13 +217,14 @@ private fun SearchErrorBlock(
     message: String,
     onRetry: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Text(
-            text = "Couldn't search licensed sources",
+            text = s["legal.error.title"],
             style = MuifyType.SheetTitle.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
             color = MuifyColors.TextPrimary,
             modifier = Modifier.semantics { heading() },
@@ -227,31 +236,32 @@ private fun SearchErrorBlock(
             color = MuifyColors.Error,
         )
         Spacer(Modifier.height(12.dp))
-        MuifyTextButton(text = "Try again", onClick = onRetry)
+        MuifyTextButton(text = s["common.try_again"], onClick = onRetry)
     }
 }
 
 @Composable
 private fun NoMatchBlock(onDismiss: () -> Unit) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Text(
-            text = "No licensed exact match found",
+            text = s["legal.nomatch.title"],
             style = MuifyType.SheetTitle.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
             color = MuifyColors.TextPrimary,
             modifier = Modifier.semantics { heading() },
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "The Creative Commons / public-domain catalogues Muify can legally download from don't contain a version that matches this recording closely enough. All songs stay visible in your playlists; you can still attach audio from a file or link you own.",
+            text = s["legal.nomatch.body"],
             style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp),
             color = MuifyColors.TextSecondary,
         )
         Spacer(Modifier.height(16.dp))
-        MuifyPillButton(text = "Close", onClick = onDismiss)
+        MuifyPillButton(text = s["common.close"], onClick = onDismiss)
     }
 }
 
@@ -262,6 +272,7 @@ private fun MatchesBlock(
     vm: MuifyViewModel,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val pinned = matches.filter { it.pinAllowed }
     val possible = matches.filterNot { it.pinAllowed }
     val mixed = pinned.isNotEmpty() && possible.isNotEmpty()
@@ -272,9 +283,9 @@ private fun MatchesBlock(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (mixed) {
-            SectionLabel("Exact matches")
+            SectionLabel(s["legal.section.exact"])
             pinned.forEach { match -> LegalMatchCard(match, trackId, vm, onDismiss) }
-            SectionLabel("Possible matches — not pinned")
+            SectionLabel(s["legal.section.possible"])
             possible.forEach { match -> LegalMatchCard(match, trackId, vm, onDismiss) }
         } else {
             val ordered = if (pinned.isNotEmpty()) pinned + possible else matches
@@ -302,6 +313,7 @@ private fun LegalMatchCard(
 ) {
     val uriHandler = LocalUriHandler.current
     val overlays = LocalOverlays.current
+    val s = LocalStrings.current
     var torrentStarting by remember(match.itemIdentifier, archiveTrackKey(match)) { mutableStateOf(false) }
     val result = match.match
     val archiveTrack = match.archiveTrack
@@ -323,7 +335,7 @@ private fun LegalMatchCard(
             MatchStatusPill(result)
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "$percent% match",
+                text = s.format("legal.match_percent", percent),
                 style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = MuifyColors.TextPrimary,
                 maxLines = 1,
@@ -359,7 +371,7 @@ private fun LegalMatchCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 val artistAlbum = listOf(
-                    archiveTrack.artistLine,
+                    archiveTrack.localizedArtistLine(s),
                     archiveTrack.albumTitle.ifBlank { match.itemTitle },
                 ).filter { it.isNotBlank() }.joinToString(" • ")
                 Text(
@@ -397,14 +409,14 @@ private fun LegalMatchCard(
         if (pageUrl != null) {
             Spacer(Modifier.height(2.dp))
             MuifyTextButton(
-                text = "View source page",
+                text = s["legal.view_source"],
                 onClick = { runCatching { uriHandler.openUri(pageUrl) } },
             )
         }
         Spacer(Modifier.height(4.dp))
         if (match.pinAllowed) {
             MuifyPillButton(
-                text = "Download exact match",
+                text = s["legal.download_exact"],
                 onClick = {
                     vm.downloadLegalMatch(trackId, match)
                     onDismiss()
@@ -414,7 +426,7 @@ private fun LegalMatchCard(
             )
             Spacer(Modifier.height(4.dp))
             MuifyPillButton(
-                text = if (torrentStarting) "Fetching item torrent…" else "Download via Internet Archive torrent",
+                text = if (torrentStarting) s["legal.torrent.fetching"] else s["legal.torrent.download"],
                 onClick = {
                     if (!torrentStarting) {
                         torrentStarting = true
@@ -436,7 +448,7 @@ private fun LegalMatchCard(
                 leadingIcon = Icons.Rounded.Download,
             )
             Text(
-                text = "Downloads the exact matched file from the archive item's published .torrent instead of direct HTTP. Only that audio file is selected.",
+                text = s["legal.torrent.help"],
                 style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(top = 6.dp),
@@ -449,11 +461,12 @@ private fun LegalMatchCard(
 
 @Composable
 private fun MatchStatusPill(result: TrackMatchResult) {
+    val s = LocalStrings.current
     val (label, tint) = when {
-        !result.pinAllowed -> "POSSIBLE — NOT PINNED" to MuifyColors.Warning
-        result.verdict == MatchVerdict.EXACT -> "EXACT MATCH" to MuifyColors.Green
-        result.verdict == MatchVerdict.STRONG -> "STRONG MATCH" to MuifyColors.Green
-        else -> "STRONG MATCH" to MuifyColors.Green
+        !result.pinAllowed -> s["legal.pill.possible"] to MuifyColors.Warning
+        result.verdict == MatchVerdict.EXACT -> s["legal.pill.exact"] to MuifyColors.Green
+        result.verdict == MatchVerdict.STRONG -> s["legal.pill.strong"] to MuifyColors.Green
+        else -> s["legal.pill.strong"] to MuifyColors.Green
     }
     Box(
         modifier = Modifier
@@ -462,7 +475,7 @@ private fun MatchStatusPill(result: TrackMatchResult) {
             .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
         Text(
-            text = label,
+            text = label.uppercase(),
             style = MuifyType.Overline.copy(fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.5.sp),
             color = tint,
             maxLines = 1,
@@ -472,6 +485,7 @@ private fun MatchStatusPill(result: TrackMatchResult) {
 
 @Composable
 private fun NotPinnedNotice() {
+    val s = LocalStrings.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -482,7 +496,7 @@ private fun NotPinnedNotice() {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "Not pinned — metadata isn't exact enough.",
+            text = s["legal.not_pinned"],
             style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
             color = MuifyColors.Warning,
             textAlign = TextAlign.Center,

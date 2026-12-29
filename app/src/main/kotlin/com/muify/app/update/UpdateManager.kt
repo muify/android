@@ -9,6 +9,9 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.muify.app.BuildConfig
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.stringsFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +66,9 @@ class UpdateManager(
     private val currentVersion: String = BuildConfig.VERSION_NAME,
     private val updateRepo: String = BuildConfig.UPDATE_REPO,
     private val checkIntervalMs: Long = DEFAULT_CHECK_INTERVAL_MS,
+    private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
 ) {
+    private val strings get() = stringsProvider()
     private val appContext = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -119,7 +124,7 @@ class UpdateManager(
     /** Manual or throttled check. Manual checks always hit the network and report the outcome. */
     fun checkForUpdates(manual: Boolean = true) {
         if (checkJob?.isActive == true || downloadJob?.isActive == true) {
-            if (manual) _messages.tryEmit("Checking for updates already…")
+            if (manual) _messages.tryEmit(strings["update_manager.checking_already"])
             return
         }
         if (_state.value.checking) return
@@ -168,7 +173,7 @@ class UpdateManager(
                             progress = null,
                         )
                     }
-                    if (manual) _messages.tryEmit("You're on the latest version of Muify")
+                    if (manual) _messages.tryEmit(strings["update_manager.up_to_date"])
                 }
             } catch (cancelled: CancellationException) {
                 _state.update { it.copy(checking = false) }
@@ -184,11 +189,11 @@ class UpdateManager(
                     _state.update {
                         it.copy(checking = false, available = null, error = null, upToDate = true, lastCheckedAt = checkedAt)
                     }
-                    if (manual) _messages.tryEmit("No Muify release has been published yet")
+                    if (manual) _messages.tryEmit(strings["update_manager.no_release"])
                     return@launch
                 }
                 Log.w(TAG, "Update check failed", error)
-                val message = error.message?.takeIf { it.isNotBlank() } ?: "Couldn't check for updates. Try again."
+                val message = error.message?.takeIf { it.isNotBlank() } ?: strings["update_manager.check_failed"]
                 _state.update { it.copy(checking = false, error = message) }
                 if (manual) _messages.tryEmit(message)
             }
@@ -207,8 +212,9 @@ class UpdateManager(
         if (info.apkSizeBytes > 0L) {
             val usable = updatesDir.usableSpace
             if (usable in 1 until info.apkSizeBytes * 2) {
-                _state.update { it.copy(error = "Not enough free storage for this update.") }
-                _messages.tryEmit("Not enough free storage for this update.")
+                val message = strings["update_manager.no_storage"]
+                _state.update { it.copy(error = message) }
+                _messages.tryEmit(message)
                 return
             }
         }
@@ -223,8 +229,8 @@ class UpdateManager(
                         .header("User-Agent", "Muify/${BuildConfig.VERSION_NAME} (Android)")
                         .build()
                     client.newBuilder().callTimeout(0, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw IllegalStateException("Update download failed (HTTP ${response.code}).")
-                        val body = response.body ?: throw IllegalStateException("Update download returned no data.")
+                        if (!response.isSuccessful) throw IllegalStateException(strings.format("update_manager.download_http_error", response.code))
+                        val body = response.body ?: throw IllegalStateException(strings["update_manager.download_no_data"])
                         val total = body.contentLength().takeIf { it > 0L } ?: info.apkSizeBytes
                         var copied = 0L
                         var lastPercent = -1
@@ -248,9 +254,9 @@ class UpdateManager(
                                 output.fd.sync()
                             }
                         }
-                        if (copied <= 0L) throw IllegalStateException("The downloaded update was empty.")
+                        if (copied <= 0L) throw IllegalStateException(strings["update_manager.download_empty"])
                         if (total > 0L && copied != total) {
-                            throw IllegalStateException("The update download was incomplete (${copied} of ${total} bytes).")
+                            throw IllegalStateException(strings.format("update_manager.download_incomplete", copied, total))
                         }
                     }
                 }
@@ -268,7 +274,7 @@ class UpdateManager(
                         error = null,
                     )
                 }
-                _messages.tryEmit("Update downloaded — tap Install update")
+                _messages.tryEmit(strings["update_manager.download_done"])
             } catch (cancelled: CancellationException) {
                 tmp.delete()
                 _state.update { it.copy(downloading = false, progress = null) }
@@ -276,7 +282,7 @@ class UpdateManager(
             } catch (error: Throwable) {
                 Log.w(TAG, "Update download failed", error)
                 tmp.delete()
-                val message = error.message?.takeIf { it.isNotBlank() } ?: "Couldn't download the update. Try again."
+                val message = error.message?.takeIf { it.isNotBlank() } ?: strings["update_manager.download_failed"]
                 _state.update { it.copy(downloading = false, progress = null, error = message) }
                 _messages.tryEmit(message)
             }
@@ -292,8 +298,9 @@ class UpdateManager(
         val path = _state.value.downloadedPath ?: return false
         val file = File(path)
         if (!file.isFile || file.length() <= 0L) {
-            _state.update { it.copy(downloadedPath = null, progress = null, error = "The update file is missing. Download it again.") }
-            _messages.tryEmit("The update file is missing. Download it again.")
+            val message = strings["update_manager.file_missing"]
+            _state.update { it.copy(downloadedPath = null, progress = null, error = message) }
+            _messages.tryEmit(message)
             return false
         }
         // Never hand a mismatched, older or non-Muify APK to the installer. This is a normal
@@ -307,7 +314,7 @@ class UpdateManager(
         }
         if (!appContext.packageManager.canRequestPackageInstalls()) {
             _state.update { it.copy(installNeedsPermission = true) }
-            _messages.tryEmit("Allow installs from Muify, then tap Install update again")
+            _messages.tryEmit(strings["update_manager.allow_installs"])
             runCatching {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -329,7 +336,7 @@ class UpdateManager(
             true
         }.getOrElse { error ->
             Log.w(TAG, "Could not start installer", error)
-            val message = "Couldn't open the installer. Try again."
+            val message = strings["update_manager.installer_failed"]
             _state.update { it.copy(error = message) }
             _messages.tryEmit(message)
             false
@@ -343,16 +350,16 @@ class UpdateManager(
      */
     private fun validateDownloadedApk(file: File): String? {
         val archive: PackageInfo = appContext.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
-            ?: return "The downloaded file isn't a valid Android app. Download the update again."
+            ?: return strings["update_manager.invalid_apk"]
         if (archive.packageName != appContext.packageName) {
-            return "The downloaded update belongs to a different app and was not installed."
+            return strings["update_manager.wrong_app"]
         }
         val incomingCode = archive.longVersionCodeCompat()
         val currentCode = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCodeCompat()
         }.getOrNull() ?: 0L
         if (incomingCode <= currentCode) {
-            return "This update is not newer than the installed version, so it was not installed."
+            return strings["update_manager.not_newer"]
         }
         return null
     }
@@ -381,8 +388,8 @@ class UpdateManager(
             .build()
         client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
             if (response.code == 404) throw NoPublishedRelease()
-            if (!response.isSuccessful) throw IllegalStateException("Couldn't check for updates (HTTP ${response.code}).")
-            val body = response.body?.string() ?: throw IllegalStateException("The update server returned no data.")
+            if (!response.isSuccessful) throw IllegalStateException(strings.format("update_manager.check_http_error", response.code))
+            val body = response.body?.string() ?: throw IllegalStateException(strings["update_manager.server_no_data"])
             val dto = json.decodeFromString(GitHubReleaseDto.serializer(), body)
             return UpdateReleaseParser.parse(dto, currentVersion)
         }

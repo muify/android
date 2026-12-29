@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Album
 import com.muify.app.model.Artist
 import com.muify.app.model.DiscographyRelease
@@ -131,6 +133,7 @@ fun ArtistScreen(
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
     val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
+    val strings = LocalStrings.current
 
     val artist = remember(library.tracks, library.artistProfiles, artistId) {
         library.artists.firstOrNull { it.id == artistId } ?: library.artistProfiles[artistId]?.let { profile ->
@@ -235,7 +238,7 @@ fun ArtistScreen(
             pendingRelease = null
             onOpenAlbum(albumId)
         } else {
-            releaseError = "Couldn't load the complete tracklist. Check your connection and try again."
+            releaseError = strings["artist.sheet.release_error"]
         }
     }
 
@@ -263,19 +266,20 @@ fun ArtistScreen(
         artist.disbandedYear,
         artist.fanCount,
         artist.genres,
+        strings,
     ) {
-        artistMetadataLine(artist)
+        artistMetadataLine(artist, strings)
     }
-    val enrichmentCaption = remember(artist.enrichedAt, artist.enrichmentSources) {
-        if (artist.enrichedAt > 0L) artistMetadataCaption(artist.enrichmentSources) else null
+    val enrichmentCaption = remember(artist.enrichedAt, artist.enrichmentSources, strings) {
+        if (artist.enrichedAt > 0L) artistMetadataCaption(artist.enrichmentSources, strings) else null
     }
     val bioText = remember(artist.bio, artist.shortBio) {
         artist.bio?.trim()?.takeIf { it.isNotEmpty() }
             ?: artist.shortBio?.trim()?.takeIf { it.isNotEmpty() }
     }
     val wikiUrl = remember(artist.sourceUrls) { artistWikipediaUrl(artist.sourceUrls) }
-    val formedLine = remember(artist.formedYear, artist.disbandedYear) {
-        artistFormedLine(artist.formedYear, artist.disbandedYear)
+    val formedLine = remember(artist.formedYear, artist.disbandedYear, strings) {
+        artistFormedLine(artist.formedYear, artist.disbandedYear, strings)
     }
     val hasAbout = bioText != null || artist.members.isNotEmpty() || formedLine != null || wikiUrl != null
 
@@ -308,16 +312,22 @@ fun ArtistScreen(
                         )
                     }
                     Spacer(Modifier.height(16.dp))
-                    DetailOverline("ARTIST")
+                    DetailOverline(strings["artist.hero.overline"])
                     Spacer(Modifier.height(4.dp))
                     DetailTitle(artist.name, style = MuifyType.Display)
                     Spacer(Modifier.height(6.dp))
                     val libraryLine = when {
-                        artist.trackCount > 0 ->
-                            "${formatTrackCount(artist.trackCount)} • ${detailAlbumCountLabel(artist.albumCount)} • In your library"
-                        artist.discography.isNotEmpty() ->
-                            "${artist.discography.size} ${if (artist.discography.size == 1) "release" else "releases"} • Catalog"
-                        else -> "Artist profile"
+                        artist.trackCount > 0 -> strings.format(
+                            "artist.hero.library_line",
+                            formatTrackCount(artist.trackCount, strings),
+                            detailAlbumCountLabel(artist.albumCount, strings),
+                        )
+                        artist.discography.isNotEmpty() -> strings.plural(
+                            artist.discography.size,
+                            "artist.hero.release_count_one",
+                            "artist.hero.release_count_many",
+                        )
+                        else -> strings["artist.hero.profile"]
                     }
                     Text(
                         text = libraryLine,
@@ -355,7 +365,7 @@ fun ArtistScreen(
                             onShuffle = { vm.playArtist(artist.id, shuffled = true) },
                             shuffleActive = shufflingContext,
                             onDownload = onSmartDownload,
-                            downloadContentDescription = "Download best matches",
+                            downloadContentDescription = strings["artist.download_best_matches"],
                         )
                     }
                     Spacer(Modifier.height(24.dp))
@@ -370,11 +380,14 @@ fun ArtistScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ArtistCollectionBar(
-                        title = "Downloaded",
+                        title = strings["artist.collection.downloaded"],
                         subtitle = if (downloadedTracks.isEmpty()) {
-                            "No downloaded tracks yet"
+                            strings["artist.collection.downloaded_empty"]
                         } else {
-                            "${formatTrackCount(downloadedTracks.size)} on this device"
+                            strings.format(
+                                "artist.collection.downloaded_on_device",
+                                formatTrackCount(downloadedTracks.size, strings),
+                            )
                         },
                         icon = Icons.Rounded.DownloadDone,
                         tint = MuifyColors.Green,
@@ -382,11 +395,14 @@ fun ArtistScreen(
                         onClick = { onOpenCollection(ARTIST_COLLECTION_DOWNLOADED) },
                     )
                     ArtistCollectionBar(
-                        title = "Liked",
+                        title = strings["artist.collection.liked"],
                         subtitle = if (likedTracks.isEmpty()) {
-                            "No liked songs by ${artist.name} yet"
+                            strings.format("artist.collection.liked_empty", artist.name)
                         } else {
-                            "${formatTrackCount(likedTracks.size)} liked"
+                            strings.format(
+                                "artist.collection.liked_count",
+                                formatTrackCount(likedTracks.size, strings),
+                            )
                         },
                         icon = Icons.Rounded.Favorite,
                         tint = MuifyColors.TextPrimary,
@@ -399,7 +415,7 @@ fun ArtistScreen(
             if (sortedTracks.isNotEmpty()) {
                 item(key = "popular-header") {
                     SectionHeader(
-                        title = "Popular",
+                        title = strings["artist.popular"],
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
                 }
@@ -432,7 +448,11 @@ fun ArtistScreen(
                 if (sortedTracks.size > 5) {
                     item(key = "popular-toggle") {
                         MuifyTextButton(
-                            text = if (showAll) "Show less" else "Show all ${formatTrackCount(sortedTracks.size)}",
+                            text = if (showAll) {
+                                strings["artist.popular.show_less"]
+                            } else {
+                                strings.format("artist.popular.show_all", formatTrackCount(sortedTracks.size, strings))
+                            },
                             onClick = { showAll = !showAll },
                             color = MuifyColors.TextSecondary,
                             modifier = Modifier.padding(start = 8.dp),
@@ -442,7 +462,7 @@ fun ArtistScreen(
             } else {
                 item(key = "no-library-tracks") {
                     Text(
-                        text = "No tracks in your library yet — open a release below to see its complete tracklist.",
+                        text = strings["artist.popular.empty"],
                         style = DetailMetaStyle,
                         color = MuifyColors.TextSecondary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -453,7 +473,7 @@ fun ArtistScreen(
             if (hasAbout) {
                 item(key = "about-header") {
                     SectionHeader(
-                        title = "About",
+                        title = strings["artist.about"],
                         modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
                     )
                 }
@@ -470,7 +490,7 @@ fun ArtistScreen(
                         if (artist.members.isNotEmpty()) {
                             if (bioText != null) Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Members: ${artist.members.joinToString(", ")}",
+                                text = strings.format("artist.members", artist.members.joinToString(", ")),
                                 style = DetailMetaStyle,
                                 color = MuifyColors.TextSecondary,
                             )
@@ -496,7 +516,7 @@ fun ArtistScreen(
             if (discographyEntries.isNotEmpty()) {
                 item(key = "discography-header") {
                     SectionHeader(
-                        title = "Discography",
+                        title = strings["artist.discography"],
                         modifier = Modifier.padding(top = 20.dp),
                     )
                 }
@@ -517,7 +537,7 @@ fun ArtistScreen(
                             val (artCoverUrl, artLocalPath) = remember(entry) {
                                 discographyArtwork(release, localAlbum)
                             }
-                            val typeLabel = formatReleaseType(release.albumType)
+                            val typeLabel = formatReleaseType(release.albumType, strings)
                             val year = releaseYearOf(release)
                             val subtitle = if (year != null) "$typeLabel • $year" else typeLabel
                             val openEntry: () -> Unit = {
@@ -552,7 +572,7 @@ fun ArtistScreen(
             } else if (localAlbums.isNotEmpty()) {
                 item(key = "discography-header") {
                     SectionHeader(
-                        title = "Discography",
+                        title = strings["artist.discography"],
                         modifier = Modifier.padding(top = 20.dp),
                     )
                 }
@@ -571,7 +591,7 @@ fun ArtistScreen(
             if (appearsOn.isNotEmpty()) {
                 item(key = "appears-on-header") {
                     SectionHeader(
-                        title = "Appears on",
+                        title = strings["artist.appears_on"],
                         modifier = Modifier.padding(top = 20.dp),
                     )
                 }
@@ -598,7 +618,7 @@ fun ArtistScreen(
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopStart),
             onMore = { vm.refreshArtist(artist.id, artist.name) },
-            moreContentDescription = "Refresh artist metadata",
+            moreContentDescription = strings["artist.refresh_metadata"],
             moreIcon = Icons.Rounded.Refresh,
         )
     }
@@ -607,7 +627,7 @@ fun ArtistScreen(
         val release = entry.release
         val localAlbum = entry.localAlbum
         val (sheetCoverUrl, sheetLocalPath) = remember(entry) { discographyArtwork(release, localAlbum) }
-        val typeLabel = formatReleaseType(release.albumType)
+        val typeLabel = formatReleaseType(release.albumType, strings)
         val year = releaseYearOf(release)
         val typeYear = listOfNotNull(typeLabel, year?.toString()).joinToString(" • ")
         val closeSheet = {
@@ -617,7 +637,7 @@ fun ArtistScreen(
         }
         MuifySheet(onDismissRequest = closeSheet) {
             SheetHeader(
-                title = if (releaseLoading) "Loading album" else "Complete tracklist",
+                title = strings[if (releaseLoading) "artist.sheet.loading_album" else "artist.sheet.complete_tracklist"],
                 onClose = closeSheet,
             )
             Row(
@@ -677,15 +697,14 @@ fun ArtistScreen(
                         strokeWidth = 2.dp,
                     )
                     Text(
-                        text = "Fetching the complete tracklist from open catalogs…",
+                        text = strings["artist.sheet.fetching"],
                         style = MuifyType.BodySmall,
                         color = MuifyColors.TextSecondary,
                     )
                 }
             } else {
                 Text(
-                    text = releaseError
-                        ?: "This release isn't in your library yet. Muify will open its complete tracklist so you can source any missing songs.",
+                    text = releaseError ?: strings["artist.sheet.prompt"],
                     style = MuifyType.BodySmall,
                     color = if (releaseError != null) MuifyColors.Error else MuifyColors.TextSecondary,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
@@ -694,7 +713,7 @@ fun ArtistScreen(
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp),
                 ) {
                     MuifyPillButton(
-                        text = "Search Internet Archive",
+                        text = strings["artist.sheet.search_archive"],
                         onClick = {
                             closeSheet()
                             onOpenSearch(artist.name + " " + release.title)
@@ -705,7 +724,7 @@ fun ArtistScreen(
             }
             Box(modifier = Modifier.padding(start = 16.dp, top = 4.dp)) {
                 MuifyTextButton(
-                    text = "Close",
+                    text = strings["common.close"],
                     onClick = closeSheet,
                     color = MuifyColors.TextSecondary,
                 )
@@ -756,6 +775,7 @@ private fun ArtistExpandableBio(
     var expanded by remember(text) { mutableStateOf(false) }
     var overflows by remember(text) { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val strings = LocalStrings.current
     val canExpand = text.length > 240 || overflows
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
@@ -783,7 +803,7 @@ private fun ArtistExpandableBio(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = if (expanded) "…less" else "…more",
+                    text = if (expanded) strings["detail.less"] else strings["detail.more"],
                     style = MuifyType.BodySmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -799,6 +819,7 @@ private fun ArtistWikipediaLink(
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -814,7 +835,7 @@ private fun ArtistWikipediaLink(
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            text = "Read on Wikipedia",
+            text = strings["artist.wikipedia.read"],
             style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
             color = MuifyColors.Green,
             maxLines = 1,
@@ -829,107 +850,165 @@ private fun buildMetaPills(genres: List<String>, tags: List<String>): List<Strin
         .distinctBy { it.lowercase(Locale.ROOT) }
         .take(8)
 
-private fun artistMetadataLine(artist: Artist): String? {
+private fun artistMetadataLine(artist: Artist, strings: AppStrings): String? {
     val parts = ArrayList<String>()
-    val origin = artistOriginLabel(artist.country, artist.area, artist.genres)
+    val origin = artistOriginLabel(artist.country, artist.area, artist.genres, strings)
     if (!origin.isNullOrBlank()) parts += origin
-    artist.formedYear?.takeIf { it > 0 }?.let { parts += "Formed $it" }
-    artist.disbandedYear?.takeIf { it > 0 }?.let { parts += "Disbanded $it" }
+    artist.formedYear?.takeIf { it > 0 }?.let { parts += strings.format("artist.meta.formed", it) }
+    artist.disbandedYear?.takeIf { it > 0 }?.let { parts += strings.format("artist.meta.disbanded", it) }
     val area = artist.area?.trim()?.takeIf { it.isNotEmpty() }
     if (area != null && !isRedundantArea(area, artist.country)) parts += area
-    artist.fanCount?.takeIf { it > 0 }?.let { parts += "${formatCount(it)} fans" }
+    artist.fanCount?.takeIf { it > 0 }?.let { parts += strings.format("artist.meta.fans", formatCount(it)) }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
-private fun artistFormedLine(formedYear: Int?, disbandedYear: Int?): String? {
+private fun artistFormedLine(formedYear: Int?, disbandedYear: Int?, strings: AppStrings): String? {
     val parts = ArrayList<String>()
-    formedYear?.takeIf { it > 0 }?.let { parts += "Formed $it" }
-    disbandedYear?.takeIf { it > 0 }?.let { parts += "Disbanded $it" }
+    formedYear?.takeIf { it > 0 }?.let { parts += strings.format("artist.meta.formed", it) }
+    disbandedYear?.takeIf { it > 0 }?.let { parts += strings.format("artist.meta.disbanded", it) }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
-private fun artistOriginLabel(country: String?, area: String?, genres: List<String>): String? {
-    val originWord = originAdjective(country, allowRawFallback = true) ?: originAdjective(area)
-    val genreWord = genreNoun(genres)
+private fun artistOriginLabel(
+    country: String?,
+    area: String?,
+    genres: List<String>,
+    strings: AppStrings,
+): String? {
+    val originToken = originAdjectiveKey(country, allowRawFallback = true) ?: originAdjectiveKey(area)
+    val originWord = originToken?.let { token -> if (strings.has(token)) strings[token] else token }
+    val genreToken = genreNoun(genres)
+    val genreWord = genreToken?.let { token -> if (strings.has(token)) strings[token] else token }
     return when {
-        originWord != null && genreWord != null -> "$originWord $genreWord band"
-        originWord != null -> "$originWord band"
-        genreWord != null -> "$genreWord band"
+        originWord != null && genreWord != null ->
+            strings.format("artist.origin.origin_genre_band", originWord, genreWord)
+        originWord != null -> strings.format("artist.origin.origin_band", originWord)
+        genreWord != null -> strings.format("artist.origin.genre_band", genreWord)
         else -> null
     }
 }
 
-private fun originAdjective(raw: String?, allowRawFallback: Boolean = false): String? {
+/** Normalized place names mapped to their localized adjective key. */
+private val OriginAdjectiveKeys: Map<String, String> = mapOf(
+    "gb" to "artist.origin.british",
+    "uk" to "artist.origin.british",
+    "united kingdom" to "artist.origin.british",
+    "great britain" to "artist.origin.british",
+    "britain" to "artist.origin.british",
+    "england" to "artist.origin.english",
+    "scotland" to "artist.origin.scottish",
+    "wales" to "artist.origin.welsh",
+    "northern ireland" to "artist.origin.northern_irish",
+    "ireland" to "artist.origin.irish",
+    "us" to "artist.origin.american",
+    "usa" to "artist.origin.american",
+    "united states" to "artist.origin.american",
+    "united states of america" to "artist.origin.american",
+    "america" to "artist.origin.american",
+    "canada" to "artist.origin.canadian",
+    "australia" to "artist.origin.australian",
+    "new zealand" to "artist.origin.new_zealand",
+    "germany" to "artist.origin.german",
+    "france" to "artist.origin.french",
+    "italy" to "artist.origin.italian",
+    "spain" to "artist.origin.spanish",
+    "portugal" to "artist.origin.portuguese",
+    "netherlands" to "artist.origin.dutch",
+    "the netherlands" to "artist.origin.dutch",
+    "belgium" to "artist.origin.belgian",
+    "sweden" to "artist.origin.swedish",
+    "norway" to "artist.origin.norwegian",
+    "denmark" to "artist.origin.danish",
+    "finland" to "artist.origin.finnish",
+    "iceland" to "artist.origin.icelandic",
+    "poland" to "artist.origin.polish",
+    "russia" to "artist.origin.russian",
+    "ukraine" to "artist.origin.ukrainian",
+    "japan" to "artist.origin.japanese",
+    "china" to "artist.origin.chinese",
+    "south korea" to "artist.origin.korean",
+    "korea" to "artist.origin.korean",
+    "brazil" to "artist.origin.brazilian",
+    "mexico" to "artist.origin.mexican",
+    "argentina" to "artist.origin.argentine",
+    "india" to "artist.origin.indian",
+    "israel" to "artist.origin.israeli",
+    "turkey" to "artist.origin.turkish",
+    "greece" to "artist.origin.greek",
+    "switzerland" to "artist.origin.swiss",
+    "austria" to "artist.origin.austrian",
+    "czech republic" to "artist.origin.czech",
+    "czechia" to "artist.origin.czech",
+    "hungary" to "artist.origin.hungarian",
+    "romania" to "artist.origin.romanian",
+    "bulgaria" to "artist.origin.bulgarian",
+    "croatia" to "artist.origin.croatian",
+    "serbia" to "artist.origin.serbian",
+    "slovenia" to "artist.origin.slovenian",
+    "slovakia" to "artist.origin.slovak",
+    "estonia" to "artist.origin.estonian",
+    "latvia" to "artist.origin.latvian",
+    "lithuania" to "artist.origin.lithuanian",
+    "south africa" to "artist.origin.south_african",
+    "nigeria" to "artist.origin.nigerian",
+    "egypt" to "artist.origin.egyptian",
+    "lebanon" to "artist.origin.lebanese",
+    "iran" to "artist.origin.iranian",
+    "taiwan" to "artist.origin.taiwanese",
+    "hong kong" to "artist.origin.hong_kong",
+    "singapore" to "artist.origin.singaporean",
+    "thailand" to "artist.origin.thai",
+    "indonesia" to "artist.origin.indonesian",
+    "philippines" to "artist.origin.filipino",
+    "malaysia" to "artist.origin.malaysian",
+    "vietnam" to "artist.origin.vietnamese",
+    "colombia" to "artist.origin.colombian",
+    "chile" to "artist.origin.chilean",
+    "peru" to "artist.origin.peruvian",
+    "venezuela" to "artist.origin.venezuelan",
+    "cuba" to "artist.origin.cuban",
+)
+
+/** Normalized genre words mapped to their localized label key. */
+private val GenreKeys: Map<String, String> = mapOf(
+    "rock" to "artist.genre.rock",
+    "metal" to "artist.genre.metal",
+    "pop" to "artist.genre.pop",
+    "punk" to "artist.genre.punk",
+    "jazz" to "artist.genre.jazz",
+    "blues" to "artist.genre.blues",
+    "folk" to "artist.genre.folk",
+    "electronic" to "artist.genre.electronic",
+    "classical" to "artist.genre.classical",
+    "country" to "artist.genre.country",
+    "soul" to "artist.genre.soul",
+    "funk" to "artist.genre.funk",
+    "reggae" to "artist.genre.reggae",
+    "ambient" to "artist.genre.ambient",
+    "house" to "artist.genre.house",
+    "techno" to "artist.genre.techno",
+    "trance" to "artist.genre.trance",
+    "dance" to "artist.genre.dance",
+    "rap" to "artist.genre.rap",
+    "indie" to "artist.genre.indie",
+    "alternative" to "artist.genre.alternative",
+    "gothic" to "artist.genre.gothic",
+    "industrial" to "artist.genre.industrial",
+    "experimental" to "artist.genre.experimental",
+    "hardcore" to "artist.genre.hardcore",
+    "emo" to "artist.genre.emo",
+    "ska" to "artist.genre.ska",
+    "swing" to "artist.genre.swing",
+    "latin" to "artist.genre.latin",
+    "disco" to "artist.genre.disco",
+    "gospel" to "artist.genre.gospel",
+)
+
+/** Canonical adjective key for a country/area, or the raw text when it is not a known place. */
+private fun originAdjectiveKey(raw: String?, allowRawFallback: Boolean = false): String? {
     val original = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return when (val key = MuSearch.normalizeText(original)) {
-        "gb", "uk", "united kingdom", "great britain", "britain" -> "British"
-        "england" -> "English"
-        "scotland" -> "Scottish"
-        "wales" -> "Welsh"
-        "northern ireland" -> "Northern Irish"
-        "ireland" -> "Irish"
-        "us", "usa", "united states", "united states of america", "america" -> "American"
-        "canada" -> "Canadian"
-        "australia" -> "Australian"
-        "new zealand" -> "New Zealand"
-        "germany" -> "German"
-        "france" -> "French"
-        "italy" -> "Italian"
-        "spain" -> "Spanish"
-        "portugal" -> "Portuguese"
-        "netherlands", "the netherlands" -> "Dutch"
-        "belgium" -> "Belgian"
-        "sweden" -> "Swedish"
-        "norway" -> "Norwegian"
-        "denmark" -> "Danish"
-        "finland" -> "Finnish"
-        "iceland" -> "Icelandic"
-        "poland" -> "Polish"
-        "russia" -> "Russian"
-        "ukraine" -> "Ukrainian"
-        "japan" -> "Japanese"
-        "china" -> "Chinese"
-        "south korea", "korea" -> "Korean"
-        "brazil" -> "Brazilian"
-        "mexico" -> "Mexican"
-        "argentina" -> "Argentine"
-        "india" -> "Indian"
-        "israel" -> "Israeli"
-        "turkey" -> "Turkish"
-        "greece" -> "Greek"
-        "switzerland" -> "Swiss"
-        "austria" -> "Austrian"
-        "czech republic", "czechia" -> "Czech"
-        "hungary" -> "Hungarian"
-        "romania" -> "Romanian"
-        "bulgaria" -> "Bulgarian"
-        "croatia" -> "Croatian"
-        "serbia" -> "Serbian"
-        "slovenia" -> "Slovenian"
-        "slovakia" -> "Slovak"
-        "estonia" -> "Estonian"
-        "latvia" -> "Latvian"
-        "lithuania" -> "Lithuanian"
-        "south africa" -> "South African"
-        "nigeria" -> "Nigerian"
-        "egypt" -> "Egyptian"
-        "lebanon" -> "Lebanese"
-        "iran" -> "Iranian"
-        "taiwan" -> "Taiwanese"
-        "hong kong" -> "Hong Kong"
-        "singapore" -> "Singaporean"
-        "thailand" -> "Thai"
-        "indonesia" -> "Indonesian"
-        "philippines" -> "Filipino"
-        "malaysia" -> "Malaysian"
-        "vietnam" -> "Vietnamese"
-        "colombia" -> "Colombian"
-        "chile" -> "Chilean"
-        "peru" -> "Peruvian"
-        "venezuela" -> "Venezuelan"
-        "cuba" -> "Cuban"
-        else -> original.takeIf { allowRawFallback && key.length > 2 }
-    }
+    val key = MuSearch.normalizeText(original)
+    return OriginAdjectiveKeys[key] ?: original.takeIf { allowRawFallback && key.length > 2 }
 }
 
 private fun genreNoun(genres: List<String>): String? {
@@ -938,29 +1017,33 @@ private fun genreNoun(genres: List<String>): String? {
         .firstOrNull { it.isNotEmpty() } ?: return null
     val tokens = first.split(WhitespaceRegex).filter { it.isNotEmpty() }
     val style = tokens.lastOrNull { it in GenreStyleWords } ?: tokens.lastOrNull()
-    return style?.takeIf { it.isNotBlank() }
+    return style?.takeIf { it.isNotBlank() }?.let { GenreKeys[it] ?: it }
 }
 
 private fun isRedundantArea(area: String, country: String?): Boolean {
     val areaKey = MuSearch.normalizeText(area)
     val countryKey = MuSearch.normalizeText(country.orEmpty())
     if (areaKey.isNotEmpty() && areaKey == countryKey) return true
-    val areaAdj = originAdjective(area)
-    val countryAdj = originAdjective(country, allowRawFallback = true)
+    val areaAdj = originAdjectiveKey(area)
+    val countryAdj = originAdjectiveKey(country, allowRawFallback = true)
     if (areaAdj != null && areaAdj == countryAdj) return true
     return areaKey in CountryLevelAreaNames && (countryAdj != null || country.isNullOrBlank())
 }
 
-private fun artistMetadataCaption(sources: List<String>): String {
-    val names = sources.map(::artistSourceName).filter { it.isNotBlank() }.distinct()
-    return if (names.isEmpty()) "Metadata: enriched" else "Metadata: ${names.joinToString(", ")}"
+private fun artistMetadataCaption(sources: List<String>, strings: AppStrings): String {
+    val names = sources.map { artistSourceName(it, strings) }.filter { it.isNotBlank() }.distinct()
+    return if (names.isEmpty()) {
+        strings["artist.metadata.enriched"]
+    } else {
+        strings.format("artist.metadata.sources", names.joinToString(", "))
+    }
 }
 
-private fun artistSourceName(raw: String): String {
+private fun artistSourceName(raw: String, strings: AppStrings): String {
     val key = raw.trim().lowercase(Locale.ROOT)
     return when (key) {
         "" -> ""
-        "bundled" -> "bundled profile"
+        "bundled" -> strings["artist.source.bundled"]
         "musicbrainz" -> "MusicBrainz"
         "wikipedia" -> "Wikipedia"
         "wikidata" -> "Wikidata"
@@ -1019,11 +1102,18 @@ private fun discographyTypeRank(albumType: String): Int {
     }
 }
 
-private fun formatReleaseType(albumType: String): String {
+private fun formatReleaseType(albumType: String, strings: AppStrings): String {
     val type = albumType.trim()
-    if (type.isEmpty()) return "Album"
+    if (type.isEmpty()) return strings["common.album"]
     return when (type.lowercase(Locale.ROOT)) {
         "ep", "e.p." -> "EP"
+        "album" -> strings["common.album"]
+        "studio album" -> strings["artist.release.studio_album"]
+        "single" -> strings["artist.release.single"]
+        "live" -> strings["artist.release.live"]
+        "live album" -> strings["artist.release.live_album"]
+        "compilation" -> strings["artist.release.compilation"]
+        "compilation album" -> strings["artist.release.compilation_album"]
         else -> type.split(WhitespaceRegex)
             .filter { it.isNotEmpty() }
             .joinToString(" ") { word ->
@@ -1094,6 +1184,7 @@ private fun ArtistCollectionBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
@@ -1105,7 +1196,7 @@ private fun ArtistCollectionBar(
                 interactionSource = interactionSource,
                 indication = ripple(color = Color.White),
                 role = Role.Button,
-                onClickLabel = "Open $title",
+                onClickLabel = strings.format("artist.collection.open", title),
                 onClick = onClick,
             )
             .padding(horizontal = 12.dp, vertical = 8.dp),

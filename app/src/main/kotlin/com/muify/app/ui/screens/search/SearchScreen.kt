@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -71,6 +72,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.AppLanguage
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
+import com.muify.app.i18n.stringsFor
 import com.muify.app.model.Album
 import com.muify.app.model.AlbumIdentity
 import com.muify.app.model.AppData
@@ -101,6 +106,7 @@ import com.muify.app.ui.components.MuifyTrackRow
 import com.muify.app.ui.components.PlayFab
 import com.muify.app.ui.components.PlaylistCover
 import com.muify.app.ui.components.SectionHeader
+import com.muify.app.ui.util.playlistDisplayName
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyRadii
 import com.muify.app.ui.theme.MuifyType
@@ -111,14 +117,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private const val FILTER_ALL = "All"
-private const val FILTER_SONGS = "Songs"
-private const val FILTER_ARTISTS = "Artists"
-private const val FILTER_ALBUMS = "Albums"
-private const val FILTER_PLAYLISTS = "Playlists"
-private val FilterLabels = listOf(FILTER_ALL, FILTER_SONGS, FILTER_ARTISTS, FILTER_ALBUMS, FILTER_PLAYLISTS)
+private const val FILTER_ALL = "all"
+private const val FILTER_SONGS = "songs"
+private const val FILTER_ARTISTS = "artists"
+private const val FILTER_ALBUMS = "albums"
+private const val FILTER_PLAYLISTS = "playlists"
+private val FilterIds = listOf(FILTER_ALL, FILTER_SONGS, FILTER_ARTISTS, FILTER_ALBUMS, FILTER_PLAYLISTS)
 
-private const val SEARCH_CONTEXT_NAME = "Search results"
+/** Maps a possibly stale saved filter (e.g. a label saved before localization) to a filter id. */
+private fun normalizeFilter(raw: String?): String =
+    if (raw != null && raw in FilterIds) raw else FILTER_ALL
+
+/** Localized chip and section label for a filter id. */
+private fun filterLabel(filter: String, strings: AppStrings): String = when (filter) {
+    FILTER_SONGS -> strings["search.filter.songs"]
+    FILTER_ARTISTS -> strings["search.filter.artists"]
+    FILTER_ALBUMS -> strings["search.filter.albums"]
+    FILTER_PLAYLISTS -> strings["search.filter.playlists"]
+    else -> strings["search.filter.all"]
+}
+
+private const val SEARCH_CONTEXT_KEY = "search.context_name"
 private const val SEARCH_CONTEXT_ID = "search"
 private const val DEBOUNCE_MS = 180L
 private const val MAX_SONG_ROWS = 5
@@ -135,7 +154,8 @@ private val SearchFieldStyle = MuifyType.Body.copy(
     color = MuifyColors.TextPrimary,
 )
 
-private data class BrowseCategory(val label: String, val color: Color)
+/** Browse tile: [id] is the stable key and search query; the display label is localized. */
+private data class BrowseCategory(val id: String, val color: Color)
 
 private val BrowseCategories = listOf(
     BrowseCategory("Pop", Color(0xFFF037A5)),
@@ -151,6 +171,23 @@ private val BrowseCategories = listOf(
     BrowseCategory("Indie", Color(0xFF608108)),
     BrowseCategory("Focus", Color(0xFF1E3264)),
 )
+
+/** Localized label for a [BrowseCategories] id (falls back to the id for unknown values). */
+private fun browseCategoryLabel(id: String, strings: AppStrings): String = when (id) {
+    "Pop" -> strings["search.browse.pop"]
+    "Hip-Hop" -> strings["search.browse.hip_hop"]
+    "Rock" -> strings["search.browse.rock"]
+    "Electronic" -> strings["search.browse.electronic"]
+    "Chill" -> strings["search.browse.chill"]
+    "Jazz" -> strings["search.browse.jazz"]
+    "Classical" -> strings["search.browse.classical"]
+    "Ambient" -> strings["search.browse.ambient"]
+    "Piano" -> strings["search.browse.piano"]
+    "Lo-fi" -> strings["search.browse.lofi"]
+    "Indie" -> strings["search.browse.indie"]
+    "Focus" -> strings["search.browse.focus"]
+    else -> id
+}
 
 private sealed interface ArchiveUiState {
     data object Idle : ArchiveUiState
@@ -179,6 +216,7 @@ fun SearchScreen(
     onOpenArchive: (String) -> Unit,
 ) {
     val overlays = LocalOverlays.current
+    val strings = LocalStrings.current
     val library by vm.library.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
@@ -251,7 +289,7 @@ fun SearchScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            ArchiveUiState.Error(error.message ?: "Couldn't load Internet Archive results")
+            ArchiveUiState.Error(error.message ?: strings["search.archive_error"])
         }
     }
 
@@ -268,7 +306,7 @@ fun SearchScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            CatalogUiState.Error(error.message ?: "Couldn't load catalog results")
+            CatalogUiState.Error(error.message ?: strings["search.catalog_error"])
         }
     }
 
@@ -316,7 +354,7 @@ fun SearchScreen(
     // Shared track tap rule: play local/cloud-ready tracks, queue missing cloud audio inline.
     val openTrack: (Track) -> Unit = { track ->
         recordActiveQuery()
-        vm.activateTrack(track, results.tracks, SEARCH_CONTEXT_NAME, SEARCH_CONTEXT_ID)
+        vm.activateTrack(track, results.tracks, strings[SEARCH_CONTEXT_KEY], SEARCH_CONTEXT_ID)
     }
 
     val playTopResult: (SearchTopResult) -> Unit = { top ->
@@ -326,7 +364,7 @@ fun SearchScreen(
                 vm.activateTrack(
                     track = top.track,
                     contextTracks = results.tracks,
-                    contextName = SEARCH_CONTEXT_NAME,
+                    contextName = strings[SEARCH_CONTEXT_KEY],
                     contextId = SEARCH_CONTEXT_ID,
                 )
             }
@@ -380,7 +418,7 @@ fun SearchScreen(
                 if (id != null) {
                     onOpenAlbum(id)
                 } else {
-                    vm.showMessage("Couldn't load that album's tracklist. Try again.")
+                    vm.showMessage(strings["search.catalog_album_error"])
                 }
             }
         }
@@ -395,7 +433,7 @@ fun SearchScreen(
                 if (id != null) {
                     onOpenArtist(id)
                 } else {
-                    vm.showMessage("Couldn't load that artist. Try again.")
+                    vm.showMessage(strings["search.catalog_artist_error"])
                 }
             }
         }
@@ -410,7 +448,7 @@ fun SearchScreen(
                 if (id != null) {
                     vm.library.value.track(id)?.let { track -> vm.downloadTrackForOffline(track) }
                 } else {
-                    vm.showMessage("Couldn't add that track. Try again.")
+                    vm.showMessage(strings["search.catalog_track_error"])
                 }
             }
         }
@@ -487,11 +525,16 @@ fun SearchScreen(
         )
 
         if (showResults) {
+            val activeFilter = normalizeFilter(filter)
+            // Chips are keyed by stable ids; MuifyChipRow selects by label, so map through the
+            // current language's labels and back to the matching id.
+            val filterLabels = FilterIds.map { filterLabel(it, strings) }
             MuifyChipRow(
-                labels = FilterLabels,
-                selected = filter,
+                labels = filterLabels,
+                selected = filterLabel(activeFilter, strings),
                 onSelectedChange = { selected ->
-                    filter = selected ?: FILTER_ALL
+                    val index = filterLabels.indexOf(selected)
+                    filter = if (index >= 0) FilterIds[index] else FILTER_ALL
                     scope.launch { resultsListState.scrollToItem(0) }
                 },
                 allowDeselect = false,
@@ -499,7 +542,7 @@ fun SearchScreen(
             )
             SearchResultsContent(
                 results = results,
-                filter = filter,
+                filter = activeFilter,
                 library = library,
                 currentTrackId = currentTrackId,
                 playerIsPlaying = playerIsPlaying,
@@ -569,6 +612,7 @@ private fun SearchField(
     onRequestFocus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
@@ -599,7 +643,7 @@ private fun SearchField(
         ) {
             if (query.isEmpty()) {
                 Text(
-                    text = "What do you want to play?",
+                    text = strings["search.hint"],
                     style = SearchFieldStyle,
                     color = MuifyColors.TextSecondary,
                     maxLines = 1,
@@ -613,7 +657,7 @@ private fun SearchField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
-                textStyle = SearchFieldStyle,
+                textStyle = LocalTextStyle.current.merge(SearchFieldStyle),
                 singleLine = true,
                 cursorBrush = SolidColor(MuifyColors.Green),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -631,7 +675,7 @@ private fun SearchField(
         if (query.isNotEmpty()) {
             IconButton48(
                 icon = Icons.Rounded.Close,
-                contentDescription = "Clear search",
+                contentDescription = strings["search.clear"],
                 onClick = onClear,
                 tint = MuifyColors.TextSecondary,
                 iconSize = 20.dp,
@@ -654,6 +698,7 @@ private fun SearchIdleContent(
     onBrowseClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     LazyColumn(
         modifier = modifier,
         state = listState,
@@ -668,7 +713,7 @@ private fun SearchIdleContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Recent searches",
+                        text = strings["search.recent.title"],
                         style = MuifyType.RowTitle.copy(fontWeight = FontWeight.Bold),
                         color = MuifyColors.TextPrimary,
                         maxLines = 1,
@@ -678,7 +723,7 @@ private fun SearchIdleContent(
                             .semantics { heading() },
                     )
                     MuifyTextButton(
-                        text = "Clear all",
+                        text = strings["search.recent.clear_all"],
                         onClick = onClearRecents,
                         color = MuifyColors.TextSecondary,
                     )
@@ -698,7 +743,7 @@ private fun SearchIdleContent(
 
         item(key = "browse-header") {
             Text(
-                text = "Browse all",
+                text = strings["search.browse.title"],
                 style = MuifyType.SectionTitle,
                 color = MuifyColors.TextPrimary,
                 modifier = Modifier
@@ -709,7 +754,7 @@ private fun SearchIdleContent(
         }
         itemsIndexed(
             items = BrowseCategories.chunked(2),
-            key = { _, row -> "browse:${row.first().label}" },
+            key = { _, row -> "browse:${row.first().id}" },
         ) { _, row ->
             Row(
                 modifier = Modifier
@@ -719,9 +764,9 @@ private fun SearchIdleContent(
             ) {
                 row.forEach { category ->
                     BrowseTile(
-                        title = category.label,
+                        title = browseCategoryLabel(category.id, strings),
                         color = category.color,
-                        onClick = { onBrowseClick(category.label) },
+                        onClick = { onBrowseClick(category.id) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -737,6 +782,7 @@ private fun RecentSearchRow(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -769,7 +815,7 @@ private fun RecentSearchRow(
         )
         IconButton48(
             icon = Icons.Rounded.Close,
-            contentDescription = "Remove $query from recent searches",
+            contentDescription = strings.format("search.recent.remove", query),
             onClick = onRemove,
             tint = MuifyColors.TextSecondary,
             iconSize = 20.dp,
@@ -816,6 +862,7 @@ private fun SearchResultsContent(
     onRetryCatalog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val catalogResult = (catalogState as? CatalogUiState.Success)?.result
     val catalogAlbums = remember(catalogResult, library.albums) {
         catalogResult?.albums.orEmpty().filterNot { album ->
@@ -842,20 +889,36 @@ private fun SearchResultsContent(
     }
     val catalogLoading = catalogState is CatalogUiState.Loading
     if (filter != FILTER_ALL) {
-        val missing = when (filter) {
-            FILTER_SONGS -> if (results.tracks.isEmpty() && catalogTracks.isEmpty() && !catalogLoading) FILTER_SONGS else null
-            FILTER_ARTISTS -> if (results.artists.isEmpty() && catalogArtists.isEmpty() && !catalogLoading) FILTER_ARTISTS else null
-            FILTER_ALBUMS -> if (results.albums.isEmpty() && catalogAlbums.isEmpty() && !catalogLoading) FILTER_ALBUMS else null
-            FILTER_PLAYLISTS -> if (results.playlists.isEmpty()) FILTER_PLAYLISTS else null
+        val missingMessage = when (filter) {
+            FILTER_SONGS -> if (results.tracks.isEmpty() && catalogTracks.isEmpty() && !catalogLoading) {
+                strings["search.no_results.songs"]
+            } else {
+                null
+            }
+            FILTER_ARTISTS -> if (results.artists.isEmpty() && catalogArtists.isEmpty() && !catalogLoading) {
+                strings["search.no_results.artists"]
+            } else {
+                null
+            }
+            FILTER_ALBUMS -> if (results.albums.isEmpty() && catalogAlbums.isEmpty() && !catalogLoading) {
+                strings["search.no_results.albums"]
+            } else {
+                null
+            }
+            FILTER_PLAYLISTS -> if (results.playlists.isEmpty()) {
+                strings["search.no_results.playlists"]
+            } else {
+                null
+            }
             else -> null
         }
-        if (missing != null) {
+        if (missingMessage != null) {
             Box(
                 modifier = modifier.padding(horizontal = 32.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "No $missing found",
+                    text = missingMessage,
                     style = MuifyType.BodyMedium,
                     color = MuifyColors.TextSecondary,
                     textAlign = TextAlign.Center,
@@ -890,6 +953,7 @@ private fun SearchResultsContent(
                 isPlaying = topPlayFabPlaying,
                 onClick = { onTopResultClick(top) },
                 onPlayClick = onTopPlayFabClick,
+                strings = strings,
             )
         }
 
@@ -905,6 +969,7 @@ private fun SearchResultsContent(
                 onOpenTrack = onOpenTrack,
                 onTrackMenu = onTrackMenu,
                 onDownloadTrack = onDownloadTrack,
+                strings = strings,
             )
         }
 
@@ -912,6 +977,7 @@ private fun SearchResultsContent(
             artistsSection(
                 artists = results.artists,
                 onOpenArtist = onOpenArtist,
+                strings = strings,
             )
         }
 
@@ -919,6 +985,7 @@ private fun SearchResultsContent(
             albumsSection(
                 albums = results.albums,
                 onOpenAlbum = onOpenAlbum,
+                strings = strings,
             )
         }
 
@@ -928,6 +995,7 @@ private fun SearchResultsContent(
                 library = library,
                 onOpenPlaylist = onOpenPlaylist,
                 onPlaylistMenu = onPlaylistMenu,
+                strings = strings,
             )
         }
 
@@ -944,6 +1012,7 @@ private fun SearchResultsContent(
                 onOpenCatalogTrack = onOpenCatalogTrack,
                 onOpenCatalogAlbumFromHit = onOpenCatalogAlbumFromHit,
                 onRetryCatalog = onRetryCatalog,
+                strings = strings,
             )
         }
 
@@ -952,6 +1021,7 @@ private fun SearchResultsContent(
                 archiveState = archiveState,
                 onOpenArchiveItem = onOpenArchiveItem,
                 onRetryArchive = onRetryArchive,
+                strings = strings,
             )
         }
 
@@ -959,8 +1029,8 @@ private fun SearchResultsContent(
             item(key = "empty-state") {
                 EmptyState(
                     icon = Icons.Rounded.SearchOff,
-                    title = "No results found for “$query”",
-                    subtitle = "Please check your spelling or try different keywords.",
+                    title = strings.format("search.empty.title", query),
+                    subtitle = strings["search.empty.subtitle"],
                     modifier = Modifier.padding(top = 16.dp),
                 )
             }
@@ -974,10 +1044,11 @@ private fun LazyListScope.topResultSection(
     isPlaying: Boolean,
     onClick: () -> Unit,
     onPlayClick: () -> Unit,
+    strings: AppStrings,
 ) {
     item(key = "top-result-header") {
         SectionHeader(
-            title = "Top result",
+            title = strings["search.section.top_result"],
             modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
         )
     }
@@ -1003,10 +1074,11 @@ private fun LazyListScope.songsSection(
     onOpenTrack: (Track) -> Unit,
     onTrackMenu: (Track) -> Unit,
     onDownloadTrack: (Track) -> Unit,
+    strings: AppStrings,
 ) {
     item(key = "songs-header") {
         SectionHeader(
-            title = "Songs",
+            title = strings["search.filter.songs"],
             modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
         )
     }
@@ -1034,10 +1106,11 @@ private fun LazyListScope.songsSection(
 private fun LazyListScope.artistsSection(
     artists: List<Artist>,
     onOpenArtist: (Artist) -> Unit,
+    strings: AppStrings,
 ) {
     item(key = "artists-header") {
         SectionHeader(
-            title = "Artists",
+            title = strings["search.filter.artists"],
             modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
         )
     }
@@ -1050,7 +1123,7 @@ private fun LazyListScope.artistsSection(
             items(artists, key = { artist -> artist.id }) { artist ->
                 CoverCard(
                     title = artist.name,
-                    subtitle = "Artist",
+                    subtitle = strings["common.artist"],
                     onClick = { onOpenArtist(artist) },
                     size = ShelfCardSize,
                     circularArt = true,
@@ -1075,10 +1148,11 @@ private fun LazyListScope.artistsSection(
 private fun LazyListScope.albumsSection(
     albums: List<Album>,
     onOpenAlbum: (Album) -> Unit,
+    strings: AppStrings,
 ) {
     item(key = "albums-header") {
         SectionHeader(
-            title = "Albums",
+            title = strings["search.filter.albums"],
             modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
         )
     }
@@ -1091,7 +1165,7 @@ private fun LazyListScope.albumsSection(
             items(albums, key = { album -> album.id }) { album ->
                 CoverCard(
                     title = album.title,
-                    subtitle = "Album • ${album.artistLine}",
+                    subtitle = strings.format("search.card.album", album.artistLine),
                     onClick = { onOpenAlbum(album) },
                     size = ShelfCardSize,
                     artwork = {
@@ -1117,10 +1191,11 @@ private fun LazyListScope.playlistsSection(
     library: AppData,
     onOpenPlaylist: (Playlist) -> Unit,
     onPlaylistMenu: (Playlist) -> Unit,
+    strings: AppStrings,
 ) {
     item(key = "playlists-header") {
         SectionHeader(
-            title = "Playlists",
+            title = strings["search.filter.playlists"],
             modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
         )
     }
@@ -1132,8 +1207,8 @@ private fun LazyListScope.playlistsSection(
         ) {
             items(playlists, key = { playlist -> playlist.id }) { playlist ->
                 CoverCard(
-                    title = playlist.name,
-                    subtitle = "Playlist • ${playlist.owner.ifBlank { "You" }}",
+                    title = playlistDisplayName(playlist, strings),
+                    subtitle = strings.format("search.card.playlist", playlist.owner.ifBlank { strings["common.you"] }),
                     onClick = { onOpenPlaylist(playlist) },
                     onLongClick = { onPlaylistMenu(playlist) },
                     size = ShelfCardSize,
@@ -1163,13 +1238,14 @@ private fun LazyListScope.catalogSection(
     onOpenCatalogTrack: (CatalogTrackHit) -> Unit,
     onOpenCatalogAlbumFromHit: (CatalogTrackHit) -> Unit,
     onRetryCatalog: () -> Unit,
+    strings: AppStrings,
 ) {
     when (catalogState) {
         CatalogUiState.Idle -> Unit
         CatalogUiState.Loading -> {
             item(key = "catalog-header") {
                 SectionHeader(
-                    title = "From the catalog",
+                    title = strings["search.section.catalog"],
                     modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                 )
             }
@@ -1178,7 +1254,7 @@ private fun LazyListScope.catalogSection(
         is CatalogUiState.Error -> {
             item(key = "catalog-header") {
                 SectionHeader(
-                    title = "From the catalog",
+                    title = strings["search.section.catalog"],
                     modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
                 )
             }
@@ -1195,7 +1271,7 @@ private fun LazyListScope.catalogSection(
             if (showTracks) {
                 item(key = "catalog-songs-header") {
                     SectionHeader(
-                        title = "Songs from the catalog",
+                        title = strings["search.section.catalog_songs"],
                         modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
                     )
                 }
@@ -1215,7 +1291,7 @@ private fun LazyListScope.catalogSection(
             if (showAlbums) {
                 item(key = "catalog-albums-header") {
                     SectionHeader(
-                        title = "Albums from the catalog",
+                        title = strings["search.section.catalog_albums"],
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                     )
                 }
@@ -1232,7 +1308,7 @@ private fun LazyListScope.catalogSection(
                             CoverCard(
                                 title = album.title,
                                 subtitle = listOfNotNull(
-                                    "Album",
+                                    strings["common.album"],
                                     album.artistName.takeIf { it.isNotBlank() },
                                     album.year?.toString(),
                                 ).joinToString(" • "),
@@ -1257,7 +1333,7 @@ private fun LazyListScope.catalogSection(
             if (showArtists) {
                 item(key = "catalog-artists-header") {
                     SectionHeader(
-                        title = "Artists from the catalog",
+                        title = strings["search.section.catalog_artists"],
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                     )
                 }
@@ -1273,7 +1349,7 @@ private fun LazyListScope.catalogSection(
                         ) { artist ->
                             CoverCard(
                                 title = artist.name,
-                                subtitle = "Artist",
+                                subtitle = strings["common.artist"],
                                 onClick = { onOpenCatalogArtist(artist) },
                                 size = ShelfCardSize,
                                 circularArt = true,
@@ -1331,13 +1407,14 @@ private fun LazyListScope.archiveSection(
     archiveState: ArchiveUiState,
     onOpenArchiveItem: (ArchiveSearchItem) -> Unit,
     onRetryArchive: () -> Unit,
+    strings: AppStrings,
 ) {
     when (archiveState) {
         ArchiveUiState.Idle -> Unit
         ArchiveUiState.Loading -> {
             item(key = "archive-header") {
                 SectionHeader(
-                    title = "From the Internet Archive",
+                    title = strings["search.section.archive"],
                     modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                 )
             }
@@ -1346,7 +1423,7 @@ private fun LazyListScope.archiveSection(
         is ArchiveUiState.Error -> {
             item(key = "archive-header") {
                 SectionHeader(
-                    title = "From the Internet Archive",
+                    title = strings["search.section.archive"],
                     modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
                 )
             }
@@ -1357,7 +1434,7 @@ private fun LazyListScope.archiveSection(
             if (archiveItems.isNotEmpty()) {
                 item(key = "archive-header") {
                     SectionHeader(
-                        title = "From the Internet Archive",
+                        title = strings["search.section.archive"],
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                     )
                 }
@@ -1384,7 +1461,8 @@ private fun TopResultCard(
     onClick: () -> Unit,
     onPlayClick: () -> Unit,
 ) {
-    val text = topResultText(top)
+    val strings = LocalStrings.current
+    val text = topResultText(top, strings)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1428,29 +1506,36 @@ private fun TopResultCard(
             size = 48.dp,
             isPlaying = isPlaying,
             onClick = onPlayClick,
-            contentDescription = if (isPlaying) "Pause ${text.title}" else "Play ${text.title}",
+            contentDescription = if (isPlaying) {
+                strings.format("search.top.pause", text.title)
+            } else {
+                strings.format("search.top.play", text.title)
+            },
         )
     }
 }
 
 private data class TopResultText(val title: String, val label: String)
 
-private fun topResultText(top: SearchTopResult): TopResultText = when (top) {
+private fun topResultText(
+    top: SearchTopResult,
+    strings: AppStrings = stringsFor(AppLanguage.DEFAULT),
+): TopResultText = when (top) {
     is SearchTopResult.TopSong -> TopResultText(
         title = top.track.title,
-        label = "Song • ${top.track.artistLine}",
+        label = strings.format("search.card.song", top.track.artistLine),
     )
     is SearchTopResult.TopArtist -> TopResultText(
         title = top.artist.name,
-        label = "Artist",
+        label = strings["common.artist"],
     )
     is SearchTopResult.TopAlbum -> TopResultText(
         title = top.album.title,
-        label = "Album • ${top.album.artistLine}",
+        label = strings.format("search.card.album", top.album.artistLine),
     )
     is SearchTopResult.TopPlaylist -> TopResultText(
-        title = top.playlist.name,
-        label = "Playlist • ${top.playlist.owner.ifBlank { "You" }}",
+        title = playlistDisplayName(top.playlist, strings),
+        label = strings.format("search.card.playlist", top.playlist.owner.ifBlank { strings["common.you"] }),
     )
 }
 
@@ -1505,6 +1590,7 @@ private fun TopResultArtwork(
 
 @Composable
 private fun CatalogLoadingRow() {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1518,7 +1604,7 @@ private fun CatalogLoadingRow() {
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "Searching open catalogs…",
+            text = strings["search.catalog.loading"],
             style = MuifyType.BodySmall,
             color = MuifyColors.TextSecondary,
         )
@@ -1527,6 +1613,7 @@ private fun CatalogLoadingRow() {
 
 @Composable
 private fun CatalogOpeningRow() {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1540,7 +1627,7 @@ private fun CatalogOpeningRow() {
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "Loading complete details…",
+            text = strings["search.catalog.opening"],
             style = MuifyType.BodySmall,
             color = MuifyColors.TextSecondary,
         )
@@ -1549,6 +1636,7 @@ private fun CatalogOpeningRow() {
 
 @Composable
 private fun CatalogErrorRow(onRetry: () -> Unit) {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1563,7 +1651,7 @@ private fun CatalogErrorRow(onRetry: () -> Unit) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Couldn't load catalog results",
+            text = strings["search.catalog_error"],
             style = MuifyType.BodySmall,
             color = MuifyColors.TextSecondary,
             maxLines = 2,
@@ -1572,7 +1660,7 @@ private fun CatalogErrorRow(onRetry: () -> Unit) {
         )
         Spacer(Modifier.width(4.dp))
         MuifyTextButton(
-            text = "Retry",
+            text = strings["common.retry"],
             onClick = onRetry,
             color = MuifyColors.Green,
         )
@@ -1581,6 +1669,7 @@ private fun CatalogErrorRow(onRetry: () -> Unit) {
 
 @Composable
 private fun ArchiveLoadingRow() {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1594,7 +1683,7 @@ private fun ArchiveLoadingRow() {
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "Searching the Internet Archive…",
+            text = strings["search.archive.loading"],
             style = MuifyType.BodySmall,
             color = MuifyColors.TextSecondary,
         )
@@ -1603,6 +1692,7 @@ private fun ArchiveLoadingRow() {
 
 @Composable
 private fun ArchiveErrorRow(onRetry: () -> Unit) {
+    val strings = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1617,7 +1707,7 @@ private fun ArchiveErrorRow(onRetry: () -> Unit) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Couldn't load Internet Archive results",
+            text = strings["search.archive_error"],
             style = MuifyType.BodySmall,
             color = MuifyColors.TextSecondary,
             maxLines = 2,
@@ -1626,7 +1716,7 @@ private fun ArchiveErrorRow(onRetry: () -> Unit) {
         )
         Spacer(Modifier.width(4.dp))
         MuifyTextButton(
-            text = "Retry",
+            text = strings["common.retry"],
             onClick = onRetry,
             color = MuifyColors.Green,
         )

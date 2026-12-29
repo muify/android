@@ -6,7 +6,7 @@ account system, no backend required, no analytics, and no streaming service inte
 
 ## Stack
 
-- **Language / UI**: Kotlin 2.4, Jetpack Compose (BOM 2024.09), Material 3, Figtree font.
+- **Language / UI**: Kotlin 2.4, Jetpack Compose (BOM 2024.09), Material 3, Figtree (English) and Vazirmatn (Persian) fonts.
 - **Playback**: Media3 ExoPlayer + `MediaSessionService` (Media3 1.5.1).
 - **Networking**: OkHttp + kotlinx.serialization; keyless public APIs for catalogs, metadata,
   lyrics, Internet Archive, (opt-in) torrent indexes, and an optional user-configured self-hosted

@@ -27,8 +27,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Track
-import com.muify.app.model.UNKNOWN_ARTIST
 import com.muify.app.ui.LocalOverlays
 import com.muify.app.ui.MuifyViewModel
 import com.muify.app.ui.components.LikedSongsCover
@@ -60,6 +60,7 @@ fun ArtistCollectionScreen(
     val smartDownloads by vm.smartDownloadStates.collectAsStateWithLifecycle()
     val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
+    val s = LocalStrings.current
 
     val isLiked = kind == ARTIST_COLLECTION_LIKED
     val profile = library.artistProfiles[artistId]
@@ -68,7 +69,7 @@ fun ArtistCollectionScreen(
     }
     val artistName = artist?.name?.takeIf { it.isNotBlank() }
         ?: profile?.name?.takeIf { it.isNotBlank() }
-        ?: UNKNOWN_ARTIST
+        ?: s["common.unknown_artist"]
 
     val tracks = remember(library.tracks, library.playlists, artistId, kind) {
         when (kind) {
@@ -91,12 +92,12 @@ fun ArtistCollectionScreen(
         }
     }
 
-    val title = if (isLiked) "Liked" else "Downloaded"
+    val title = if (isLiked) s["collection.liked_title"] else s["collection.downloaded_title"]
     val contextName = "$artistName · $title"
     val contextId = "artist:$artistId:$kind"
     val totalDurationMs = remember(tracks) { tracks.sumOf { it.durationMs } }
-    val statsText = remember(tracks.size, totalDurationMs) {
-        detailTrackStatsLabel(tracks.size, totalDurationMs)
+    val statsText = remember(tracks.size, totalDurationMs, s) {
+        detailTrackStatsLabel(tracks.size, totalDurationMs, s)
     }
     val downloadsByTrackId = remember(downloads) { downloads.associateBy { it.trackId } }
 
@@ -135,15 +136,15 @@ fun ArtistCollectionScreen(
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    DetailOverline("ARTIST")
+                    DetailOverline(s["collection.artist_overline"])
                     Spacer(Modifier.height(4.dp))
                     DetailTitle(title)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (isLiked) {
-                            "Songs you've liked by $artistName."
+                            s.format("collection.liked_subtitle", artistName)
                         } else {
-                            "Songs by $artistName already on this device."
+                            s.format("collection.downloaded_subtitle", artistName)
                         },
                         style = MuifyType.BodySmall,
                         color = MuifyColors.TextSecondary,
@@ -176,16 +177,16 @@ fun ArtistCollectionScreen(
                 item(key = "empty") {
                     DetailPlaylistEmptyBlock(
                         title = if (isLiked) {
-                            "No liked songs by $artistName yet"
+                            s.format("collection.liked_empty_title", artistName)
                         } else {
-                            "Nothing downloaded from $artistName yet"
+                            s.format("collection.downloaded_empty_title", artistName)
                         },
                         helper = if (isLiked) {
-                            "Tap the heart icon on a song to add it here."
+                            s["collection.liked_empty_helper"]
                         } else {
-                            "Tap the download button on a song to keep it on this device."
+                            s["collection.downloaded_empty_helper"]
                         },
-                        primaryLabel = "Back to artist",
+                        primaryLabel = s["collection.back_to_artist"],
                         onPrimary = onBack,
                     )
                 }

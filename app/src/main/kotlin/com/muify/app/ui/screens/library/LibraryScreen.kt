@@ -35,9 +35,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.GridView
@@ -48,12 +48,13 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -86,6 +87,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import com.muify.app.i18n.AppStrings
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.Album
 import com.muify.app.model.Artist
 import com.muify.app.model.DownloadTask
@@ -112,23 +115,38 @@ import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.formatCount
 import com.muify.app.ui.util.formatTrackCount
+import com.muify.app.ui.util.playlistDisplayName
 
-private const val FILTER_PLAYLISTS = "Playlists"
-private const val FILTER_ARTISTS = "Artists"
-private const val FILTER_ALBUMS = "Albums"
-private const val FILTER_DOWNLOADED = "Downloaded"
+private const val FILTER_PLAYLISTS = "playlists"
+private const val FILTER_ARTISTS = "artists"
+private const val FILTER_ALBUMS = "albums"
+private const val FILTER_DOWNLOADED = "downloaded"
 private val LIBRARY_FILTERS = listOf(FILTER_PLAYLISTS, FILTER_ARTISTS, FILTER_ALBUMS, FILTER_DOWNLOADED)
 
-private const val SORT_RECENTS = "Recents"
-private const val SORT_RECENTLY_ADDED = "Recently added"
-private const val SORT_ALPHABETICAL = "Alphabetical"
-private const val SORT_CREATOR = "Creator"
+private const val SORT_RECENTS = "recents"
+private const val SORT_RECENTLY_ADDED = "recently_added"
+private const val SORT_ALPHABETICAL = "alphabetical"
+private const val SORT_CREATOR = "creator"
 private val SORT_OPTIONS = listOf(SORT_RECENTS, SORT_RECENTLY_ADDED, SORT_ALPHABETICAL, SORT_CREATOR)
 
 private const val VIEW_LIST = "list"
 private const val VIEW_GRID = "grid"
 
 private val LibrarySubtitleStyle = MuifyType.RowSubtitle.copy(fontSize = 13.sp, lineHeight = 17.sp)
+
+private fun filterLabel(filter: String, strings: AppStrings): String = when (filter) {
+    FILTER_ARTISTS -> strings["library.filter.artists"]
+    FILTER_ALBUMS -> strings["library.filter.albums"]
+    FILTER_DOWNLOADED -> strings["library.filter.downloaded"]
+    else -> strings["library.filter.playlists"]
+}
+
+private fun sortLabel(option: String, strings: AppStrings): String = when (option) {
+    SORT_RECENTLY_ADDED -> strings["library.sort.recently_added"]
+    SORT_ALPHABETICAL -> strings["library.sort.alphabetical"]
+    SORT_CREATOR -> strings["library.sort.creator"]
+    else -> strings["library.sort.recents"]
+}
 
 /**
  * "Your Library" tab: Playlists / Artists / Albums / Downloaded filters, inline library
@@ -151,6 +169,10 @@ fun LibraryScreen(
     val cloudOfflineStates = vm.cloudOfflineStates.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val focusManager = LocalFocusManager.current
+    val s = LocalStrings.current
+    val libraryContextName = s["nav.library"]
+    val downloadedContextName = s["library.filter.downloaded"]
+    val filterLabels = remember(s) { LIBRARY_FILTERS.map { filterLabel(it, s) } }
 
     var filter by rememberSaveable { mutableStateOf(FILTER_PLAYLISTS) }
     var sortOption by rememberSaveable { mutableStateOf(SORT_RECENTS) }
@@ -181,11 +203,13 @@ fun LibraryScreen(
     }
 
     // Derived, filtered and sorted content ------------------------------------
-    val visiblePlaylists: List<Playlist> = remember(library.playlists, playlistTracks, sortOption, downloadedOnly, query) {
+    val visiblePlaylists: List<Playlist> = remember(library.playlists, playlistTracks, sortOption, downloadedOnly, query, s.language) {
         val needle = query.trim()
         library.playlists
             .filter { playlist ->
-                val matchesQuery = needle.isEmpty() || playlist.name.contains(needle, ignoreCase = true)
+                val matchesQuery = needle.isEmpty() ||
+                    playlist.name.contains(needle, ignoreCase = true) ||
+                    playlistDisplayName(playlist, s).contains(needle, ignoreCase = true)
                 val matchesDownloaded = !downloadedOnly ||
                     playlistTracks[playlist.id].orEmpty().any { track -> vm.hasLocalAudio(track) }
                 matchesQuery && matchesDownloaded
@@ -335,15 +359,17 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MuifyChipRow(
-                    labels = LIBRARY_FILTERS,
-                    selected = filter,
-                    onSelectedChange = { filter = it ?: FILTER_PLAYLISTS },
+                    labels = filterLabels,
+                    selected = filterLabel(filter, s),
+                    onSelectedChange = { label ->
+                        filter = LIBRARY_FILTERS.getOrNull(filterLabels.indexOf(label)) ?: FILTER_PLAYLISTS
+                    },
                     modifier = Modifier.weight(1f),
                     allowDeselect = false,
                 )
                 IconButton48(
                     icon = Icons.Rounded.Tune,
-                    contentDescription = "Sort and filter",
+                    contentDescription = s["library.sort_filter_cd"],
                     onClick = { showSortSheet = true },
                 )
             }
@@ -362,7 +388,7 @@ fun LibraryScreen(
                     if (localSearching && results.isEmpty) {
                         item(key = "lib-search-loading") {
                             Text(
-                                text = "Searching your library…",
+                                text = s["library.searching"],
                                 style = MuifyType.BodySmall,
                                 color = MuifyColors.TextSecondary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
@@ -371,9 +397,9 @@ fun LibraryScreen(
                     } else if (results.isEmpty) {
                         item(key = "lib-search-empty") {
                             LibraryMessageBlock(
-                                title = "No matches in your library",
-                                message = "Nothing in your songs, albums, artists or playlists matches “${query.trim()}”. Remote sources are searched from the Search tab.",
-                                actionLabel = "Clear search",
+                                title = s["library.search.no_matches"],
+                                message = s.format("library.search.no_matches_message", query.trim()),
+                                actionLabel = s["library.clear_search"],
                                 onAction = { query = "" },
                             )
                         }
@@ -381,7 +407,7 @@ fun LibraryScreen(
                     if (results.tracks.isNotEmpty()) {
                         item(key = "lib-search-songs-header") {
                             SectionHeader(
-                                title = "Songs in your library",
+                                title = s["library.search.songs_header"],
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                             )
                         }
@@ -395,7 +421,7 @@ fun LibraryScreen(
                                     vm.activateTrack(
                                         track = track,
                                         contextTracks = results.tracks,
-                                        contextName = "Your Library",
+                                        contextName = libraryContextName,
                                         contextId = "library-search",
                                     )
                                 },
@@ -414,7 +440,7 @@ fun LibraryScreen(
                     if (results.albums.isNotEmpty()) {
                         item(key = "lib-search-albums-header") {
                             SectionHeader(
-                                title = "Albums in your library",
+                                title = s["library.search.albums_header"],
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                             )
                         }
@@ -425,7 +451,7 @@ fun LibraryScreen(
                     if (results.artists.isNotEmpty()) {
                         item(key = "lib-search-artists-header") {
                             SectionHeader(
-                                title = "Artists in your library",
+                                title = s["library.search.artists_header"],
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                             )
                         }
@@ -436,7 +462,7 @@ fun LibraryScreen(
                     if (results.playlists.isNotEmpty()) {
                         item(key = "lib-search-playlists-header") {
                             SectionHeader(
-                                title = "Playlists in your library",
+                                title = s["library.search.playlists_header"],
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                             )
                         }
@@ -456,11 +482,11 @@ fun LibraryScreen(
                                 item(key = "downloads-empty") {
                                     EmptyState(
                                         icon = Icons.Rounded.DownloadForOffline,
-                                        title = "No downloads yet",
-                                        subtitle = "Music you download from the Internet Archive or add as files appears here.",
-                                        primaryLabel = "Search Internet Archive",
+                                        title = s["library.downloads.empty_title"],
+                                        subtitle = s["library.downloads.empty_subtitle"],
+                                        primaryLabel = s["library.downloads.search_archive"],
                                         onPrimary = onOpenSearch,
-                                        secondaryLabel = "Add music",
+                                        secondaryLabel = s["library.add_music"],
                                         onSecondary = { overlays.addMusicOpen = true },
                                     )
                                 }
@@ -469,9 +495,9 @@ fun LibraryScreen(
                             visibleDownloaded.isEmpty() -> {
                                 item(key = "downloads-no-results") {
                                     LibraryMessageBlock(
-                                        title = "No results found",
-                                        message = "Try a different search or clear it to see your downloads.",
-                                        actionLabel = "Clear search",
+                                        title = s["library.no_results"],
+                                        message = s["library.downloads.no_results_message"],
+                                        actionLabel = s["library.clear_search"],
                                         onAction = { query = "" },
                                     )
                                 }
@@ -486,7 +512,7 @@ fun LibraryScreen(
                                         onPlay = {
                                             vm.playCollection(
                                                 tracks = visibleDownloaded,
-                                                contextName = "Downloaded",
+                                                contextName = downloadedContextName,
                                                 contextId = "downloaded",
                                                 shuffled = false,
                                             )
@@ -494,7 +520,7 @@ fun LibraryScreen(
                                         onShuffle = {
                                             vm.playCollection(
                                                 tracks = visibleDownloaded,
-                                                contextName = "Downloaded",
+                                                contextName = downloadedContextName,
                                                 contextId = "downloaded",
                                                 shuffled = true,
                                             )
@@ -509,7 +535,7 @@ fun LibraryScreen(
                                             vm.activateTrack(
                                                 track = track,
                                                 contextTracks = visibleDownloaded,
-                                                contextName = "Downloaded",
+                                                contextName = downloadedContextName,
                                                 contextId = "downloaded",
                                             )
                                         },
@@ -532,11 +558,11 @@ fun LibraryScreen(
                         item(key = "library-empty") {
                             EmptyState(
                                 icon = Icons.Rounded.LibraryMusic,
-                                title = "Create your first playlist",
-                                subtitle = "It's easy — build a playlist of music stored on this device.",
-                                primaryLabel = "Create playlist",
+                                title = s["library.empty_title"],
+                                subtitle = s["library.empty_subtitle"],
+                                primaryLabel = s["library.create_playlist"],
                                 onPrimary = { overlays.openCreatePlaylist() },
-                                secondaryLabel = "Add music",
+                                secondaryLabel = s["library.add_music"],
                                 onSecondary = { overlays.addMusicOpen = true },
                             )
                         }
@@ -739,6 +765,7 @@ private fun LibraryHeader(
     onSearch: () -> Unit,
     onCreatePlaylist: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -747,7 +774,7 @@ private fun LibraryHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Your Library",
+            text = s["nav.library"],
             style = MuifyType.ScreenTitle,
             color = MuifyColors.TextPrimary,
             maxLines = 1,
@@ -758,12 +785,12 @@ private fun LibraryHeader(
         )
         IconButton48(
             icon = Icons.Rounded.Search,
-            contentDescription = "Search Your Library",
+            contentDescription = s["library.search_cd"],
             onClick = onSearch,
         )
         IconButton48(
             icon = Icons.Rounded.Add,
-            contentDescription = "Create playlist",
+            contentDescription = s["library.create_playlist"],
             onClick = onCreatePlaylist,
         )
     }
@@ -778,6 +805,7 @@ private fun LibrarySearchHeader(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val s = LocalStrings.current
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
         keyboard?.show()
@@ -790,8 +818,8 @@ private fun LibrarySearchHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton48(
-            icon = Icons.Rounded.ArrowBack,
-            contentDescription = "Close search",
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = s["library.close_search"],
             onClick = onClose,
         )
         Spacer(Modifier.width(4.dp))
@@ -799,9 +827,11 @@ private fun LibrarySearchHeader(
             value = query,
             onValueChange = onQueryChange,
             singleLine = true,
-            textStyle = MuifyType.BodyMedium.copy(
-                fontWeight = FontWeight.Normal,
-                color = MuifyColors.TextPrimary,
+            textStyle = LocalTextStyle.current.merge(
+                MuifyType.BodyMedium.copy(
+                    fontWeight = FontWeight.Normal,
+                    color = MuifyColors.TextPrimary,
+                ),
             ),
             cursorBrush = SolidColor(MuifyColors.Green),
             modifier = Modifier
@@ -823,7 +853,7 @@ private fun LibrarySearchHeader(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "Find in Your Library",
+                                text = s["library.search_placeholder"],
                                 style = MuifyType.BodyMedium.copy(
                                     fontWeight = FontWeight.Normal,
                                     color = MuifyColors.TextSecondary,
@@ -849,7 +879,7 @@ private fun LibrarySearchHeader(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = s["library.clear_search"],
                                 tint = MuifyColors.TextSecondary,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -874,6 +904,7 @@ private fun PlaylistListRow(
     onMore: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -900,7 +931,7 @@ private fun PlaylistListRow(
                 if (playlist.pinned) {
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
-                        contentDescription = "Pinned",
+                        contentDescription = s["library.pinned"],
                         tint = MuifyColors.Green,
                         modifier = Modifier
                             .padding(end = 4.dp)
@@ -908,7 +939,7 @@ private fun PlaylistListRow(
                     )
                 }
                 Text(
-                    text = playlist.name,
+                    text = playlistDisplayName(playlist, s),
                     style = MuifyType.RowTitle,
                     color = MuifyColors.TextPrimary,
                     maxLines = 1,
@@ -918,7 +949,7 @@ private fun PlaylistListRow(
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                text = playlistSubtitle(playlist),
+                text = playlistSubtitle(playlist, s),
                 style = LibrarySubtitleStyle,
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -928,7 +959,7 @@ private fun PlaylistListRow(
         }
         IconButton48(
             icon = Icons.Rounded.MoreHoriz,
-            contentDescription = "More options for ${playlist.name}",
+            contentDescription = s.format("library.more_options_for", playlistDisplayName(playlist, s)),
             onClick = onMore,
             iconSize = 22.dp,
         )
@@ -941,6 +972,7 @@ private fun ArtistListRow(
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -976,7 +1008,7 @@ private fun ArtistListRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = artistSubtitle(artist),
+                text = artistSubtitle(artist, s),
                 style = LibrarySubtitleStyle,
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -993,6 +1025,7 @@ private fun AlbumListRow(
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1028,7 +1061,7 @@ private fun AlbumListRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = albumSubtitle(album),
+                text = albumSubtitle(album, s),
                 style = LibrarySubtitleStyle,
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -1051,12 +1084,16 @@ private fun DownloadedHeader(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val label = when {
-        shownCount == 0 -> "No downloaded tracks"
+        shownCount == 0 -> s["library.downloads.none"]
         filtering && shownCount != totalCount ->
-            "${formatCount(shownCount.toLong())} of ${formatCount(totalCount.toLong())} downloaded tracks"
-        shownCount == 1 -> "1 downloaded track"
-        else -> "${formatCount(shownCount.toLong())} downloaded tracks"
+            s.format(
+                "library.downloads.filtered_count",
+                formatCount(shownCount.toLong()),
+                formatCount(totalCount.toLong()),
+            )
+        else -> s.plural(shownCount.toLong(), "library.downloads.count.one", "library.downloads.count.many")
     }
     Row(
         modifier = Modifier
@@ -1076,7 +1113,7 @@ private fun DownloadedHeader(
         )
         IconButton48(
             icon = Icons.Rounded.Shuffle,
-            contentDescription = "Shuffle downloaded tracks",
+            contentDescription = s["library.downloads.shuffle_cd"],
             onClick = onShuffle,
             iconSize = 22.dp,
         )
@@ -1084,7 +1121,7 @@ private fun DownloadedHeader(
         PlayFab(
             size = 48.dp,
             onClick = onPlay,
-            contentDescription = "Play downloaded tracks",
+            contentDescription = s["library.downloads.play_cd"],
         )
     }
 }
@@ -1114,6 +1151,7 @@ private fun PlaylistGridTile(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val s = LocalStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1161,7 +1199,7 @@ private fun PlaylistGridTile(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = "More options for ${playlist.name}",
+                        contentDescription = s.format("library.more_options_for", playlistDisplayName(playlist, s)),
                         tint = MuifyColors.TextPrimary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1173,7 +1211,7 @@ private fun PlaylistGridTile(
             if (playlist.pinned) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
-                    contentDescription = "Pinned",
+                    contentDescription = s["library.pinned"],
                     tint = MuifyColors.Green,
                     modifier = Modifier
                         .padding(top = 2.dp, end = 4.dp)
@@ -1181,7 +1219,7 @@ private fun PlaylistGridTile(
                 )
             }
             Text(
-                text = playlist.name,
+                text = playlistDisplayName(playlist, s),
                 style = MuifyType.CardTitle,
                 color = MuifyColors.TextPrimary,
                 maxLines = 2,
@@ -1191,7 +1229,7 @@ private fun PlaylistGridTile(
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            text = playlistSubtitle(playlist),
+            text = playlistSubtitle(playlist, s),
             style = MuifyType.CardSubtitle,
             color = MuifyColors.TextSecondary,
             maxLines = 1,
@@ -1208,6 +1246,7 @@ private fun ArtistGridTile(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val s = LocalStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1245,7 +1284,7 @@ private fun ArtistGridTile(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = artistSubtitle(artist),
+            text = artistSubtitle(artist, s),
             style = MuifyType.CardSubtitle,
             color = MuifyColors.TextSecondary,
             maxLines = 1,
@@ -1263,6 +1302,7 @@ private fun AlbumGridTile(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val s = LocalStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1298,7 +1338,7 @@ private fun AlbumGridTile(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = albumSubtitle(album),
+            text = albumSubtitle(album, s),
             style = MuifyType.CardSubtitle,
             color = MuifyColors.TextSecondary,
             maxLines = 1,
@@ -1360,24 +1400,25 @@ private fun LibraryFilterEmpty(
     onClearSearch: () -> Unit,
     onShowAll: () -> Unit,
 ) {
+    val s = LocalStrings.current
     if (query.isNotBlank()) {
         LibraryMessageBlock(
-            title = "No results found",
-            message = "Try a different search or clear the search.",
-            actionLabel = "Clear search",
+            title = s["library.no_results"],
+            message = s["library.filter.no_results_message"],
+            actionLabel = s["library.clear_search"],
             onAction = onClearSearch,
         )
     } else {
         val message = when {
-            downloadedOnly -> "Nothing here has been downloaded yet. Turn off Downloaded only to see your whole library."
-            tab == FILTER_ARTISTS -> "Artists appear here when your tracks include artist credits."
-            tab == FILTER_ALBUMS -> "Albums appear here when your tracks include album information."
-            else -> "Create a playlist to start building your library."
+            downloadedOnly -> s["library.filter.downloaded_only_empty"]
+            tab == FILTER_ARTISTS -> s["library.filter.artists_empty"]
+            tab == FILTER_ALBUMS -> s["library.filter.albums_empty"]
+            else -> s["library.filter.playlists_empty"]
         }
         LibraryMessageBlock(
-            title = "Nothing here yet",
+            title = s["common.nothing_here"],
             message = message,
-            actionLabel = if (downloadedOnly) "Show all" else null,
+            actionLabel = if (downloadedOnly) s["library.show_all"] else null,
             onAction = if (downloadedOnly) onShowAll else null,
         )
     }
@@ -1397,12 +1438,13 @@ private fun LibrarySortSheet(
     onViewModeChange: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val s = LocalStrings.current
     MuifySheet(onDismissRequest = onClose) {
-        SheetHeader(title = "Sort & filter", onClose = onClose)
-        SheetSectionLabel("SORT BY")
+        SheetHeader(title = s["library.sort_filter"], onClose = onClose)
+        SheetSectionLabel(s["library.sort_by"])
         SORT_OPTIONS.forEach { option ->
             SortOptionRow(
-                label = option,
+                label = sortLabel(option, s),
                 selected = sortOption == option,
                 onClick = { onSortChange(option) },
             )
@@ -1412,7 +1454,7 @@ private fun LibrarySortSheet(
             checked = downloadedOnly,
             onCheckedChange = onDownloadedOnlyChange,
         )
-        SheetSectionLabel("VIEW")
+        SheetSectionLabel(s["library.view"])
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1420,14 +1462,14 @@ private fun LibrarySortSheet(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ViewModePill(
-                label = "List",
-                icon = Icons.Rounded.ViewList,
+                label = s["library.view_list"],
+                icon = Icons.AutoMirrored.Rounded.ViewList,
                 selected = viewMode == VIEW_LIST,
                 onClick = { onViewModeChange(VIEW_LIST) },
                 modifier = Modifier.weight(1f),
             )
             ViewModePill(
-                label = "Grid",
+                label = s["library.view_grid"],
                 icon = Icons.Rounded.GridView,
                 selected = viewMode == VIEW_GRID,
                 onClick = { onViewModeChange(VIEW_GRID) },
@@ -1494,6 +1536,7 @@ private fun DownloadedOnlyRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val s = LocalStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1509,7 +1552,7 @@ private fun DownloadedOnlyRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Downloaded only",
+            text = s["library.downloaded_only"],
             style = MuifyType.RowTitle,
             color = MuifyColors.TextPrimary,
             maxLines = 1,
@@ -1605,22 +1648,32 @@ private fun playlistComparator(sort: String): Comparator<Playlist> {
         .thenBy { it.id }
 }
 
-private fun playlistSubtitle(playlist: Playlist): String =
-    if (playlist.isLiked || playlist.id == MuifyIds.LIKED_PLAYLIST) {
-        "Playlist • You"
+private fun displayOwner(owner: String, strings: AppStrings): String =
+    if (owner.isBlank() || owner.equals("You", ignoreCase = true)) {
+        strings["common.you"]
     } else {
-        "Playlist • ${playlist.owner.ifBlank { "You" }}"
+        owner
     }
 
-private fun artistSubtitle(artist: Artist): String =
-    if (artist.trackCount > 0) "Artist • ${formatTrackCount(artist.trackCount)}" else "Artist"
+private fun playlistSubtitle(playlist: Playlist, strings: AppStrings): String =
+    if (playlist.isLiked || playlist.id == MuifyIds.LIKED_PLAYLIST) {
+        strings.format("detail.playlist_by", strings["common.you"])
+    } else {
+        strings.format("detail.playlist_by", displayOwner(playlist.owner, strings))
+    }
 
-private fun albumSubtitle(album: Album): String = buildString {
-    append("Album • ")
-    append(album.artistLine)
+private fun artistSubtitle(artist: Artist, strings: AppStrings): String =
+    if (artist.trackCount > 0) {
+        strings.format("library.artist_with_tracks", formatTrackCount(artist.trackCount, strings))
+    } else {
+        strings["common.artist"]
+    }
+
+private fun albumSubtitle(album: Album, strings: AppStrings): String {
     val year = album.year
-    if (year != null && year > 0) {
-        append(" • ")
-        append(year)
+    return if (year != null && year > 0) {
+        strings.format("library.album_subtitle_year", album.artistLine, year)
+    } else {
+        strings.format("library.album_subtitle", album.artistLine)
     }
 }

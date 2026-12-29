@@ -1,6 +1,5 @@
 package com.muify.app.ui.sheets
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muify.app.i18n.LocalStrings
 import com.muify.app.model.SyncedFolder
 import com.muify.app.sync.FolderSyncProgress
 import com.muify.app.ui.LocalOverlays
@@ -43,6 +43,7 @@ import com.muify.app.ui.components.MuifyTextButton
 import com.muify.app.ui.components.SheetHeader
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
+import com.muify.app.ui.util.relativeTime
 
 /**
  * Manage synced phone folders: choose SAF directories, mirror audio into Local Files, inspect
@@ -58,6 +59,7 @@ fun FolderSyncSheet(
     val progress by vm.folderSyncProgress.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val folders = library.syncedFolders
+    val s = LocalStrings.current
 
     MuifySheet(onDismissRequest = onDismiss) {
         Column(
@@ -65,9 +67,9 @@ fun FolderSyncSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SheetHeader(title = "Phone folders", onClose = onDismiss)
+            SheetHeader(title = s["folder.title"], onClose = onDismiss)
             Text(
-                text = "Choose music folders on this phone. Muify mirrors them automatically: it rescans when a folder changes, when the app opens or returns to the foreground, and every so often while open — importing new audio, updating changed files, and removing songs deleted from the folder. Synced songs appear in Local Files and in your Library.",
+                text = s["folder.intro"],
                 style = MuifyType.BodySmall,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -81,7 +83,7 @@ fun FolderSyncSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MuifyPillButton(
-                    text = "Choose folder",
+                    text = s["folder.choose"],
                     onClick = onPickFolder,
                     leadingIcon = Icons.Rounded.FolderOpen,
                     enabled = !progress.running,
@@ -89,9 +91,9 @@ fun FolderSyncSheet(
                 if (folders.isNotEmpty()) {
                     MuifyTextButton(
                         text = when {
-                            progress.verifying -> "Verifying…"
-                            progress.running -> "Syncing…"
-                            else -> "Sync all"
+                            progress.verifying -> s["folder.verifying"]
+                            progress.running -> s["folder.syncing"]
+                            else -> s["folder.sync_all"]
                         },
                         onClick = { vm.syncAllFolders() },
                         enabled = !progress.running,
@@ -107,14 +109,14 @@ fun FolderSyncSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Sync checks names, sizes and dates automatically. Verify contents reads every file to catch silent edits.",
+                        text = s["folder.verify_help"],
                         style = MuifyType.Caption,
                         color = MuifyColors.TextSecondary,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
                     MuifyTextButton(
-                        text = if (progress.verifying) "Verifying…" else "Verify contents",
+                        text = if (progress.verifying) s["folder.verifying"] else s["folder.verify_contents"],
                         onClick = { vm.verifyFolderContents() },
                         enabled = !progress.running,
                         color = MuifyColors.Green,
@@ -135,7 +137,11 @@ fun FolderSyncSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "SYNCED FOLDERS" + if (folders.isNotEmpty()) " · ${folders.size}" else "",
+                    text = if (folders.isNotEmpty()) {
+                        s.format("folder.synced_heading_count", folders.size)
+                    } else {
+                        s["folder.synced_heading"]
+                    },
                     style = MuifyType.Overline,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier
@@ -146,7 +152,7 @@ fun FolderSyncSheet(
             Spacer(Modifier.height(6.dp))
             if (folders.isEmpty()) {
                 Text(
-                    text = "No folders are synced yet. Tap Choose folder to pick a folder on this phone that contains music (for example Download or Music).",
+                    text = s["folder.empty"],
                     style = MuifyType.BodySmall,
                     color = MuifyColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -169,9 +175,9 @@ fun FolderSyncSheet(
                             onRemove = {
                                 overlays.confirm(
                                     com.muify.app.ui.ConfirmDialogState(
-                                        title = "Remove folder sync?",
-                                        message = "“${folder.name}” will stop syncing. Songs already imported into Muify stay in your library.",
-                                        confirmLabel = "Remove",
+                                        title = s["folder.remove.title"],
+                                        message = s.format("folder.remove.message", folder.name),
+                                        confirmLabel = s["common.remove"],
                                         destructive = true,
                                     ) { vm.removeSyncedFolder(folder.id) },
                                 )
@@ -182,7 +188,7 @@ fun FolderSyncSheet(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Folders are read through Android's system picker; Muify copies audio into its private storage while syncing and keeps the folder permission on this device. Removing a synced folder never deletes files from your phone.",
+                text = s["folder.footer"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -194,6 +200,7 @@ fun FolderSyncSheet(
 
 @Composable
 private fun FolderSyncProgressCard(progress: FolderSyncProgress) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -211,9 +218,9 @@ private fun FolderSyncProgressCard(progress: FolderSyncProgress) {
             Spacer(Modifier.width(10.dp))
             Text(
                 text = when {
-                    progress.scanning -> "Scanning “${progress.folderName}”…"
-                    progress.verifying -> "Verifying “${progress.folderName}”…"
-                    else -> "Syncing “${progress.folderName}”"
+                    progress.scanning -> s.format("folder.progress.scanning", progress.folderName)
+                    progress.verifying -> s.format("folder.progress.verifying", progress.folderName)
+                    else -> s.format("folder.progress.syncing", progress.folderName)
                 },
                 style = MuifyType.RowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp),
                 color = MuifyColors.TextPrimary,
@@ -276,6 +283,7 @@ private fun FolderCard(
     onVerify: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -309,7 +317,7 @@ private fun FolderCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${folder.files.size} ${if (folder.files.size == 1) "audio file" else "audio files"}",
+                    text = s.plural(folder.files.size.toLong(), "folder.file_count.one", "folder.file_count.many"),
                     style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = MuifyColors.TextSecondary,
                     maxLines = 1,
@@ -325,19 +333,15 @@ private fun FolderCard(
         }
         Spacer(Modifier.height(8.dp))
         val syncedLabel = if (folder.lastSyncedAt > 0L) {
-            DateUtils.getRelativeTimeSpanString(
-                folder.lastSyncedAt,
-                System.currentTimeMillis(),
-                DateUtils.MINUTE_IN_MILLIS,
-            ).toString()
+            relativeTime(folder.lastSyncedAt, strings = s)
         } else {
-            "Never synced"
+            s["folder.never_synced"]
         }
         Text(
-            text = buildString {
-                append("Last synced: ").append(syncedLabel)
-                if (folder.lastResult.isNotBlank()) append(" · ").append(folder.lastResult)
-            },
+            text = buildList {
+                add(s.format("folder.last_synced", syncedLabel))
+                if (folder.lastResult.isNotBlank()) add(folder.lastResult)
+            }.joinToString(" · "),
             style = MuifyType.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
             color = MuifyColors.TextSecondary,
             maxLines = 3,
@@ -357,18 +361,18 @@ private fun FolderCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {
-            MuifyTextButton(text = "Remove", onClick = onRemove, color = MuifyColors.TextSecondary)
+            MuifyTextButton(text = s["common.remove"], onClick = onRemove, color = MuifyColors.TextSecondary)
             MuifyTextButton(
-                text = "Verify",
+                text = s["folder.verify"],
                 onClick = onVerify,
                 enabled = !syncBusy,
                 color = MuifyColors.TextSecondary,
             )
             MuifyPillButton(
                 text = when {
-                    !syncActive -> "Sync now"
-                    verifying -> "Verifying…"
-                    else -> "Syncing…"
+                    !syncActive -> s["folder.sync_now"]
+                    verifying -> s["folder.verifying"]
+                    else -> s["folder.syncing"]
                 },
                 onClick = onSync,
                 enabled = !syncBusy,
