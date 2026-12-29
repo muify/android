@@ -4,7 +4,7 @@ A local-first, offline music player for Android. Muify keeps your library on you
 audio you own or legally download, and never asks for an account. No ads, no streaming service
 integration, no telemetry.
 
-Built with Kotlin, Jetpack Compose, and Media3. Version **1.1.1**.
+Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.0**.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="Home" />
@@ -22,9 +22,12 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.1.1**.
 - **Local-first library** — tracks, playlists, play history and settings live in app-private
   storage and are excluded from Android cloud backup. The bundled CC starter library works
   offline on first launch.
-- **Seamless playback** — Media3 playback service with gapless transitions, a persistent queue
-  across track changes, shuffle/repeat, crossfaded Now Playing, synced/plain lyrics from
-  LRCLIB, and a bottom mini player.
+- **Seamless playback** — Media3 playback service with gapless transitions, native-rate lossless
+  playback for same-format queues by default (24/32-bit FLAC float output on Android 10+, no
+  app-level resampling), automatic 48 kHz/16-bit normalized seamless medley mode for mixed-format
+  queues (or when lossless is turned off), a persistent queue across track changes,
+  shuffle/repeat, crossfaded Now Playing, synced/plain lyrics from LRCLIB, and a bottom mini
+  player.
 - **Organize your way** — Liked Songs, editable playlists, pin favourites, search across songs,
   albums, artists and playlists, and complete album/artist pages built from keyless open catalogs.
 - **Bring your own music** — import audio files, mirror phone folders automatically with SAF

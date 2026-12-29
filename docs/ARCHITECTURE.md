@@ -58,8 +58,9 @@ docs/                     This file, sources, Spotify import, updates, privacy, 
 - `AppData` — immutable snapshot of tracks, playlists, settings, enrichment profiles, synced
   folders, Telegram state, and cloud-archive state. `AppDataDerivedCache` reuses derived
   album/artist/track indexes across copies that do not change those collections.
-- `Settings` — Wi-Fi-only downloads, download quality, gapless flag, license filter, auto-enrich,
-  `torrentsEnabled` (default `false`), and `lastOpenedAt`.
+- `Settings` — Wi-Fi-only downloads, download quality, gapless flag, lossless audio quality
+  (default `true`), license filter, auto-enrich, `torrentsEnabled` (default `false`), and
+  `lastOpenedAt`.
 - `AlbumIdentity` — canonical album id from normalized album title + primary artist, shared by
   Spotify imports, local imports, catalog materialization and folder sync. A one-time migration
   collapses legacy ids.
@@ -73,9 +74,19 @@ launch.
 
 - `PlaybackEngine` binds a `MediaController` to `PlaybackService`; `QueueModel` is pure Kotlin and
   owns queue order, manual queue block, shuffle history, and repeat modes.
+- `PlaybackAudioMode` / `PlaybackQueuePolicy` select the output pipeline from Settings →
+  "Lossless audio quality" (default on). Uniform queues use lossless mode: native sample rate and
+  channel layout, Media3's float output path for 24/32-bit FLAC on Android 10+, 16-bit FLAC and
+  lossy codecs on the 16-bit path, and no resampling, stereo fold-down or edge trimming; same-format
+  consecutive tracks reuse the `AudioTrack` and stay gapless. Mixed-format queues automatically use
+  the normalized seamless medley chain so edge trimming and sample-continuous transitions remain
+  intact. Turning the setting off forces the normalized chain for every queue.
 - `SeamlessAudio` / `SeamlessAudioProcessorChain` normalize every track to 48 kHz stereo 16-bit PCM
   and keep one `AudioTrack` alive across track changes. `EdgeSilenceTrimmer` removes near-silent
   leading edges and trims the tail in playback only (files are never edited).
+- Changing the mode rebuilds the `ExoPlayer` with the matching renderers factory and swaps it
+  into the live `MediaSession` via `setPlayer`, preserving queue, index, position, shuffle/repeat
+  and play state without restarting the service. Cloud stream sources are preserved in both modes.
 - `PlaybackPosition` is a separate flow updated only while playing/buffering; paused and
   background sessions wake no ticker. Position checkpoints every 30 s and on pause, seek, track
   change and background.
@@ -161,3 +172,7 @@ See [UPDATES.md](UPDATES.md).
 - Lyrics require network on first view; offline LRC sidecars are not supported yet.
 - Complete tracklists and remote search need network access to the keyless providers.
 - Normalize-volume is not implemented as an audio processor.
+- The offline build uses the platform FLAC decoder (`media3-decoder-flac` is not cached);
+  Android 8/9 platform FLAC decoders are 16-bit only, so 24-bit FLAC float output requires
+  Android 10+ (or bundling the libFLAC extension online). AudioFlinger/HAL may still resample
+  to the system mix rate even when the app passes the native sample rate.

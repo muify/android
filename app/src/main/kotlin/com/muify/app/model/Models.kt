@@ -158,6 +158,12 @@ data class Settings(
     /** Cosmetic preference for future lossy sources: "normal", "high", "very_high". */
     val downloadQuality: String = "high",
     val gaplessPlayback: Boolean = true,
+    /**
+     * When true (default), uniform-format queues play at their native sample rate and bit depth
+     * with no resampling, stereo fold-down or edge trimming. When false, every queue goes
+     * through the normalized 48 kHz / stereo / 16-bit seamless chain.
+     */
+    val losslessAudio: Boolean = true,
     val normalizeVolume: Boolean = false,
     val autoplaySimilar: Boolean = false,
     /** When false, Internet Archive search only shows CC BY / BY-SA / CC0 / public-domain items. */

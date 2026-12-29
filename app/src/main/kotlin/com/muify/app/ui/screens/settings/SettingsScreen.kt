@@ -35,10 +35,10 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -256,18 +256,24 @@ fun SettingsScreen(
                         trailingBesideTitle = true,
                     )
                     SettingsGroupDivider()
-                    // Informational only: gapless is always on in the player; there is no stored toggle.
                     SettingsRow(
-                        icon = Icons.Rounded.QueueMusic,
-                        title = "Gapless playback",
-                        subtitle = "Always on — tracks flow seamlessly with no pause or fade between songs.",
+                        icon = Icons.Rounded.HighQuality,
+                        title = "Lossless audio quality",
+                        subtitle = if (settings.losslessAudio) {
+                            "On — same-format queues keep native sample rate and bit depth; mixed-format queues automatically use the seamless 48 kHz medley chain."
+                        } else {
+                            "Off — every queue uses the normalized 48 kHz / 16-bit stereo seamless medley chain."
+                        },
                         trailing = {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "Always on",
-                                tint = MuifyColors.Green,
-                                modifier = Modifier.size(22.dp),
+                            SettingsSwitch(
+                                checked = settings.losslessAudio,
+                                onCheckedChange = { value ->
+                                    vm.updateSettings { it.copy(losslessAudio = value) }
+                                },
                             )
+                        },
+                        onClick = {
+                            vm.updateSettings { s -> s.copy(losslessAudio = !s.losslessAudio) }
                         },
                     )
                 }

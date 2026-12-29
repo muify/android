@@ -87,6 +87,13 @@ class PlaybackEngine(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    /**
+     * Output pipeline the service should use for the current queue: lossless when the setting is
+     * enabled and the queue is uniform, normalized seamless medley otherwise.
+     */
+    private val _audioMode = MutableStateFlow(PlaybackAudioMode.LOSSLESS)
+    val audioMode: StateFlow<PlaybackAudioMode> = _audioMode.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var snapshot = QueueSnapshot()
@@ -137,7 +144,10 @@ class PlaybackEngine(
         // Cloud state (token/baseUrl/availability) can change while a queue is playing; refresh
         // the prefetch target from the repository data flow as well as from player callbacks.
         scope.launch(main) {
-            repository.data.collect { updateNextPrefetch() }
+            repository.data.collect {
+                updateNextPrefetch()
+                refreshAudioMode()
+            }
         }
         future.addListener(
             {
@@ -499,6 +509,7 @@ class PlaybackEngine(
     private fun applyFullQueue(playWhenReady: Boolean, positionMs: Long) {
         val c = controller ?: return
         snapshot = sanitizePlayable(snapshot)
+        refreshAudioMode()
         val items = snapshot.entries.mapNotNull { buildMediaItem(it) }
         if (items.isEmpty()) {
             snapshot = QueueSnapshot(repeatMode = snapshot.repeatMode)
@@ -754,7 +765,17 @@ class PlaybackEngine(
         }
     }
 
+    private fun refreshAudioMode() {
+        val losslessAudio = repository.data.value.settings.losslessAudio
+        val signatures = snapshot.entries.mapNotNull { entry ->
+            trackFor(entry)?.let(PlaybackQueuePolicy::formatSignature)
+        }
+        val mode = PlaybackQueuePolicy.effectiveMode(losslessAudio, signatures)
+        if (_audioMode.value != mode) _audioMode.value = mode
+    }
+
     private fun publish() {
+        refreshAudioMode()
         val c = controller
         if (c == null) {
             _state.value = PlayerState(connected = false)
