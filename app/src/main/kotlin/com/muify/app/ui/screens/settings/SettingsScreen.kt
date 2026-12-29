@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -84,11 +85,15 @@ import com.muify.app.ui.StorageSummary
 import com.muify.app.ui.components.MuifyPillButton
 import com.muify.app.ui.components.MuifyTextButton
 import com.muify.app.ui.components.ScreenTopBar
+import com.muify.app.ui.navigation.SETTINGS_SECTION_UPDATES
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifyType
 import com.muify.app.ui.util.formatBytes
 import com.muify.app.update.UpdateInfo
 import com.muify.app.update.UpdateState
+
+/** Item index of the "Software updates" header in the LazyColumn below (hero + 3 sections precede it). */
+private const val UpdatesHeaderItemIndex = 7
 
 private const val QualitySubtitle =
     "Applies when a source offers multiple qualities; Internet Archive items use their uploaded MP3."
@@ -128,6 +133,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSources: () -> Unit,
+    section: String? = null,
 ) {
     val library by vm.library.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
@@ -138,6 +144,14 @@ fun SettingsScreen(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val settings = library.settings
+    val listState = rememberLazyListState()
+
+    // Opened from the bottom update prompt: land directly on the Software updates section.
+    LaunchedEffect(section) {
+        if (section == SETTINGS_SECTION_UPDATES) {
+            listState.scrollToItem(UpdatesHeaderItemIndex)
+        }
+    }
 
     var summary by remember { mutableStateOf<StorageSummary?>(null) }
     var showQualityDialog by remember { mutableStateOf(false) }
@@ -157,6 +171,7 @@ fun SettingsScreen(
     ) {
         ScreenTopBar(title = "Settings", onBack = onBack)
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {

@@ -37,7 +37,7 @@ app/src/main/kotlin/com/muify/app/
   download/       DownloadEngine/Service, LegalSourceResolver, SmartDownloadManager
   torrent/        TorrentEngine/Service, search aggregators, bencode, matcher (opt-in)
   playback/       QueueModel, PlaybackEngine/Service, SeamlessAudio, EdgeSilenceTrimmer
-  update/         GitHub Releases update checker, downloader and installer
+  update/         GitHub Releases update checker, downloader, installer and prompt policy
   di/             AppContainer (manual dependency graph)
   ui/             App shell, ViewModel, routes, overlays, theme, components, screens, sheets
 app/src/main/assets/      Starter library JSON, 7 CC-licensed sample tracks, licences
@@ -140,9 +140,16 @@ across restarts and restore paused. Bulk pause/resume/stop coordinate both engin
 `UpdateManager` checks the public GitHub Releases API for `muify/android`, compares the release
 tag with `BuildConfig.VERSION_NAME` using semantic-version rules, selects the APK asset, downloads
 it to `filesDir/updates/`, and hands it to Android's package installer through a `FileProvider`.
-Automatic checks run at most once per 24 hours; Settings → Software updates also has a manual
-check, release notes, download progress and an Install button. No GitHub credentials are used.
-See [UPDATES.md](UPDATES.md).
+Automatic checks run when the app enters the foreground and every 6 hours while it stays in the
+foreground, throttled to at most one network request per 24 hours; Settings → Software updates
+also has a manual check, release notes, download progress and an Install button.
+
+When a newer release is detected, the app shell shows a compact bottom prompt
+(`ui/components/UpdatePrompt.kt`) above the mini player/bottom bar and stacks it above snackbars.
+The prompt fades/slides in from the bottom and can be swiped down or sideways to dismiss it for
+that version; a newer version prompts again. Tapping **Update** opens Settings → Software updates
+directly, and the prompt is hidden while the full-screen player, queue, lyrics or keyboard are
+open. No GitHub credentials are used. See [UPDATES.md](UPDATES.md).
 
 ## UI architecture
 

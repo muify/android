@@ -27,8 +27,12 @@ data class ArtistCollectionRoute(val artistId: String, val kind: String)
 @Serializable
 data class ArchiveRoute(val identifier: String)
 
+/** Scrolls straight to the Software updates section when set on [SettingsRoute]. */
+const val SETTINGS_SECTION_UPDATES = "updates"
+
+/** Settings screen, optionally opened at a named [section] such as [SETTINGS_SECTION_UPDATES]. */
 @Serializable
-data object SettingsRoute
+data class SettingsRoute(val section: String? = null)
 
 @Serializable
 data object SourcesRoute

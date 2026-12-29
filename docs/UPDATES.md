@@ -11,14 +11,23 @@ credentials, API keys, or third-party update SDK are used.
    `BuildConfig.VERSION_NAME`. A release is offered only when the tag is strictly newer and carries
    an `.apk` asset over HTTPS.
 3. Asset selection prefers `*universal*.apk`, then `*muify*.apk`, then the first `.apk`.
-4. The app checks once at startup (at most once per 24 hours) and on demand from
-   **Settings → Software updates → Check for updates**.
-5. **Download update** streams the APK to `filesDir/updates/` with progress, checks the byte count,
+4. The app checks when it enters the foreground and every 6 hours while it stays in the
+   foreground, throttled to at most one successful network request per 24 hours (failed
+   automatic checks retry after 30 minutes), and on demand from
+   **Settings → Software updates → Check for updates**. The last discovered update and the
+   dismissed prompt version are stored in app-private preferences so they survive restarts.
+5. When a newer release is available, a compact prompt slides up gently from the bottom of the
+   app, above the bottom bar, mini player and snackbars (unless the full-screen player, queue or
+   lyrics are open, or the keyboard is visible). Swipe the prompt down or sideways to dismiss it
+   for that version; a newer release prompts again. Tapping **Update** dismisses the prompt and
+   opens **Settings → Software updates** directly.
+6. **Download update** streams the APK to `filesDir/updates/` with progress, checks the byte count,
    and keeps it for installation. **Install update** opens Android's package installer through a
    `FileProvider`. On Android 8+ the first install asks the user to allow "Install unknown apps"
    for Muify; the app opens that system screen and the user taps Install again.
 
-The release notes and a link to the GitHub release page are shown inline in Settings.
+The release notes, update status and a link to the GitHub release page are shown inline in
+Settings, alongside the download and install actions.
 
 ## Publishing a release
 

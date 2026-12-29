@@ -59,6 +59,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -131,6 +133,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     val cloudOfflineStates: StateFlow<Map<String, CloudOfflineDownloadState>> =
         container.cloudArchive.offlineDownloadStates
     val updateState: StateFlow<UpdateState> = container.updates.state
+
+    /** Foreground-only periodic update check; cancelled whenever the app leaves the foreground. */
+    private var updateRefreshJob: Job? = null
 
     private val _cloudConnecting = MutableStateFlow(false)
     val cloudConnecting: StateFlow<Boolean> = _cloudConnecting.asStateFlow()
@@ -284,13 +289,15 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     fun verifyFolderContents(folderId: String) = container.folderSync.verifyContents(folderId)
 
-    /** Lifecycle hooks: automatic folder, Telegram, cloud and playback ticks only run while foreground. */
+    /** Lifecycle hooks: automatic folder, Telegram, cloud, update and playback ticks only run while foreground. */
     fun onAppForeground() {
         container.playback.setAppForeground(true)
         container.folderSync.setAppForeground(true)
         container.telegramSync.setAppForeground(true)
         container.cloudArchive.setAppForeground(true)
         container.updates.clearInstallPermissionHint()
+        container.updates.checkIfDue()
+        startUpdateRefreshLoop()
     }
 
     fun onAppBackground() {
@@ -298,6 +305,23 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         container.folderSync.setAppForeground(false)
         container.telegramSync.setAppForeground(false)
         container.cloudArchive.setAppForeground(false)
+        updateRefreshJob?.cancel()
+        updateRefreshJob = null
+    }
+
+    /**
+     * Lightweight foreground-only ticker so a release published while the app stays open surfaces
+     * without a restart. [UpdateManager.checkIfDue] still throttles network calls to once per 24h
+     * and stays silent on network errors.
+     */
+    private fun startUpdateRefreshLoop() {
+        if (updateRefreshJob?.isActive == true) return
+        updateRefreshJob = viewModelScope.launch {
+            while (isActive) {
+                delay(UPDATE_REFRESH_INTERVAL_MS)
+                container.updates.checkIfDue()
+            }
+        }
     }
 
     fun removeSyncedFolder(folderId: String) {
@@ -387,6 +411,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     fun downloadUpdate() = container.updates.downloadUpdate()
 
     fun installUpdate() = container.updates.installDownloaded()
+
+    fun dismissUpdatePrompt(version: String) = container.updates.dismissPrompt(version)
 
     // ---------------------------------------------------------------------------------------------
     // Small helpers used by the UI
@@ -1899,5 +1925,6 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         private const val MAX_PINS = 4
         private const val MAX_TORRENT_BYTES = 5 * 1024 * 1024
         private const val MAX_AUTO_ENRICH_TRACKS = 25
+        private const val UPDATE_REFRESH_INTERVAL_MS = 6L * 60L * 60L * 1000L
     }
 }

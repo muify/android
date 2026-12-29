@@ -7,6 +7,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -82,6 +85,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.muify.app.MuifyApplication
 import com.muify.app.ui.components.MuifySnackbarHost
+import com.muify.app.ui.components.UpdatePrompt
 import com.muify.app.ui.navigation.AlbumRoute
 import com.muify.app.ui.navigation.ArchiveRoute
 import com.muify.app.ui.navigation.ArtistCollectionRoute
@@ -91,6 +95,7 @@ import com.muify.app.ui.navigation.HomeRoute
 import com.muify.app.ui.navigation.LibraryRoute
 import com.muify.app.ui.navigation.PlaylistRoute
 import com.muify.app.ui.navigation.SearchRoute
+import com.muify.app.ui.navigation.SETTINGS_SECTION_UPDATES
 import com.muify.app.ui.navigation.SettingsRoute
 import com.muify.app.ui.navigation.SourcesRoute
 import com.muify.app.ui.screens.detail.AlbumScreen
@@ -123,6 +128,7 @@ import com.muify.app.ui.sheets.TrackMenuSheet
 import com.muify.app.ui.theme.MuifyColors
 import com.muify.app.ui.theme.MuifySpacing
 import com.muify.app.ui.theme.MuifyType
+import com.muify.app.update.UpdatePromptPolicy
 import kotlinx.coroutines.launch
 
 private enum class RootTab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
@@ -148,6 +154,7 @@ fun MuifyApp() {
     val nowPlayingOpen by vm.nowPlayingOpen.collectAsStateWithLifecycle()
     val queueOpen by vm.queueOpen.collectAsStateWithLifecycle()
     val lyricsOpen by vm.lyricsOpen.collectAsStateWithLifecycle()
+    val update by vm.updateState.collectAsStateWithLifecycle()
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
@@ -173,6 +180,14 @@ fun MuifyApp() {
     val showBottomBar = (isRootTab || isDetailTab) && !imeVisible
     val currentTrack = player.currentTrackId?.let { library.track(it) }
     val showMini = player.active && currentTrack != null && !nowPlayingOpen
+    val overlayOpen = nowPlayingOpen || queueOpen || lyricsOpen
+    val isSettingsDestination = destination?.hasRoute<SettingsRoute>() == true
+    val availableUpdate = update.available
+    val showUpdatePrompt = ready &&
+        !overlayOpen &&
+        !imeVisible &&
+        !isSettingsDestination &&
+        UpdatePromptPolicy.shouldShowPrompt(availableUpdate?.version, update.dismissedVersion)
 
     // File pickers ---------------------------------------------------------------
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -376,9 +391,10 @@ fun MuifyApp() {
                                     onBack = { navController.popBackStack() },
                                 )
                             }
-                            composable<SettingsRoute> {
+                            composable<SettingsRoute> { entry ->
                                 SettingsScreen(
                                     vm = vm,
+                                    section = entry.toRoute<SettingsRoute>().section,
                                     onBack = { navController.popBackStack() },
                                     onOpenDownloads = { navController.navigate(DownloadsRoute) },
                                     onOpenSources = { navController.navigate(SourcesRoute) },
@@ -471,20 +487,48 @@ fun MuifyApp() {
                 LyricsOverlay(vm = vm, onClose = vm::closeLyrics)
             }
 
-            // Snackbar above chrome/overlays.
-            val overlayOpen = nowPlayingOpen || queueOpen || lyricsOpen
+            // Update prompt and snackbar above chrome/overlays. Both use the same bottom offset;
+            // the prompt stacks above the snackbar host so they can coexist without overlap.
             val snackBottom = when {
                 overlayOpen -> 16.dp + navBarBottom
-                showBottomBar -> 56.dp + if (showMini) 64.dp else 0.dp
+                showBottomBar -> 56.dp + navBarBottom + if (showMini) 64.dp else 0.dp
                 showMini -> 64.dp + navBarBottom
                 else -> 16.dp + navBarBottom
             }
-            Box(
-                Modifier
+            Column(
+                modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(bottom = snackBottom),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                AnimatedVisibility(
+                    visible = showUpdatePrompt,
+                    enter = slideInVertically(
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    ) { it } + fadeIn(animationSpec = tween(durationMillis = 220)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutLinearInEasing),
+                    ) { it } + fadeOut(animationSpec = tween(durationMillis = 160)),
+                ) {
+                    val version = availableUpdate?.version
+                    if (version != null) {
+                        val navigationGuard = remember(version) { BooleanArray(1) }
+                        UpdatePrompt(
+                            version = version,
+                            onUpdate = {
+                                if (navigationGuard[0]) return@UpdatePrompt
+                                navigationGuard[0] = true
+                                vm.dismissUpdatePrompt(version)
+                                navController.navigate(SettingsRoute(section = SETTINGS_SECTION_UPDATES)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onDismiss = { vm.dismissUpdatePrompt(version) },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 MuifySnackbarHost(hostState = snackbarHostState)
             }
 
@@ -571,7 +615,7 @@ fun MuifyApp() {
                     onDismiss = { overlays.profileOpen = false },
                     onOpenSettings = {
                         overlays.profileOpen = false
-                        navController.navigate(SettingsRoute)
+                        navController.navigate(SettingsRoute())
                     },
                     onOpenDownloads = {
                         overlays.profileOpen = false

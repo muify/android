@@ -25,6 +25,7 @@ data class GitHubAssetDto(
 )
 
 /** A validated, installable GitHub release newer than the running app. */
+@Serializable
 data class UpdateInfo(
     val version: String,
     val tagName: String,

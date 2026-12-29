@@ -4,7 +4,7 @@ A local-first, offline music player for Android. Muify keeps your library on you
 audio you own or legally download, and never asks for an account. No ads, no streaming service
 integration, no telemetry.
 
-Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.0**.
+Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.1**.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="Home" />
@@ -46,8 +46,10 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.2.0**.
 - **Torrents are off by default** — BitTorrent support and public-index search stay disabled until
   you explicitly enable them in **Settings → Music sources**, with a confirmation explaining the
   legal responsibility. Entry points are hidden while off.
-- **In-app updates** — Muify checks this repository's GitHub Releases once a day and lets you
-  download and install new APKs from **Settings → Software updates**. See [docs/UPDATES.md](docs/UPDATES.md).
+- **In-app updates** — Muify checks this repository's GitHub Releases while in the foreground
+  (at most once a day) and shows a small bottom prompt when a new version is available; swipe it
+  away to dismiss it for that version (remembered after restarts) or tap **Update** to jump to **Settings → Software updates**, where you can
+  download and install the APK. See [docs/UPDATES.md](docs/UPDATES.md).
 - **Polished settings** — grouped, clear sections for library, playback/downloads, enrichment,
   updates and about, with a functional update panel and no dead toggles.
 

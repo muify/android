@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,6 +42,8 @@ data class UpdateState(
     val lastCheckedAt: Long = 0L,
     val upToDate: Boolean = false,
     val installNeedsPermission: Boolean = false,
+    /** Version the user swiped away/closed in the bottom prompt; persisted across restarts. */
+    val dismissedVersion: String? = null,
 ) {
     val downloaded: Boolean get() = !downloadedPath.isNullOrBlank()
 }
@@ -66,7 +69,7 @@ class UpdateManager(
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val updatesDir = File(appContext.filesDir, "updates").apply { mkdirs() }
 
-    private val _state = MutableStateFlow(UpdateState())
+    private val _state = MutableStateFlow(restorePersistedState())
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -75,11 +78,42 @@ class UpdateManager(
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
+    private fun restorePersistedState(): UpdateState {
+        val available = prefs.getString(KEY_AVAILABLE_UPDATE, null)
+            ?.let { raw -> runCatching { json.decodeFromString(UpdateInfo.serializer(), raw) }.getOrNull() }
+            ?.takeIf { info ->
+                info.apkUrl.startsWith("https://", ignoreCase = true) &&
+                    UpdateReleaseParser.isNewer(currentVersion, info.version)
+            }
+        val dismissed = prefs.getString(KEY_DISMISSED_VERSION, null)?.trim()?.takeIf { it.isNotEmpty() }
+        return UpdateState(
+            available = available,
+            lastCheckedAt = prefs.getLong(KEY_LAST_CHECK, 0L),
+            dismissedVersion = dismissed,
+        )
+    }
+
     /** Automatic check, throttled to once per day and silent on network errors. */
     fun checkIfDue() {
-        val last = prefs.getLong(KEY_LAST_CHECK, 0L)
-        if (last > 0L && now() - last < checkIntervalMs) return
+        val nowMs = now()
+        if (!UpdateCheckPolicy.isAutomaticCheckDue(
+                now = nowMs,
+                lastSuccessAt = prefs.getLong(KEY_LAST_CHECK, 0L),
+                lastAttemptAt = prefs.getLong(KEY_LAST_ATTEMPT, 0L),
+                intervalMs = checkIntervalMs,
+            )
+        ) {
+            return
+        }
         checkForUpdates(manual = false)
+    }
+
+    /** Remembers that the user swiped away/closed the update prompt for [version]. */
+    fun dismissPrompt(version: String) {
+        val clean = version.trim()
+        if (clean.isEmpty()) return
+        prefs.edit().putString(KEY_DISMISSED_VERSION, clean).apply()
+        _state.update { it.copy(dismissedVersion = clean) }
     }
 
     /** Manual or throttled check. Manual checks always hit the network and report the outcome. */
@@ -89,13 +123,21 @@ class UpdateManager(
             return
         }
         if (_state.value.checking) return
+        prefs.edit().putLong(KEY_LAST_ATTEMPT, now()).apply()
         _state.update { it.copy(checking = true, error = null, upToDate = false) }
         checkJob = scope.launch {
             try {
                 val result = withContext(io) { fetchLatestRelease() }
                 val checkedAt = now()
-                prefs.edit().putLong(KEY_LAST_CHECK, checkedAt).apply()
                 if (result != null) {
+                    val encoded = runCatching { json.encodeToString(UpdateInfo.serializer(), result) }.getOrNull()
+                    prefs.edit()
+                        .putLong(KEY_LAST_CHECK, checkedAt)
+                        .putLong(KEY_LAST_ATTEMPT, checkedAt)
+                        .apply {
+                            if (encoded != null) putString(KEY_AVAILABLE_UPDATE, encoded) else remove(KEY_AVAILABLE_UPDATE)
+                        }
+                        .apply()
                     val existed = _state.value.available?.version == result.version && _state.value.downloaded
                     _state.update {
                         it.copy(
@@ -108,8 +150,13 @@ class UpdateManager(
                             progress = if (existed) it.progress else null,
                         )
                     }
-                    _messages.tryEmit("Muify ${result.version} is available")
+                    // Available updates are announced by the bottom UpdatePrompt, not a snackbar.
                 } else {
+                    prefs.edit()
+                        .putLong(KEY_LAST_CHECK, checkedAt)
+                        .putLong(KEY_LAST_ATTEMPT, checkedAt)
+                        .remove(KEY_AVAILABLE_UPDATE)
+                        .apply()
                     _state.update {
                         it.copy(
                             checking = false,
@@ -129,7 +176,11 @@ class UpdateManager(
             } catch (error: Throwable) {
                 if (error is NoPublishedRelease) {
                     val checkedAt = now()
-                    prefs.edit().putLong(KEY_LAST_CHECK, checkedAt).apply()
+                    prefs.edit()
+                        .putLong(KEY_LAST_CHECK, checkedAt)
+                        .putLong(KEY_LAST_ATTEMPT, checkedAt)
+                        .remove(KEY_AVAILABLE_UPDATE)
+                        .apply()
                     _state.update {
                         it.copy(checking = false, available = null, error = null, upToDate = true, lastCheckedAt = checkedAt)
                     }
@@ -348,6 +399,9 @@ class UpdateManager(
         private const val TAG = "UpdateManager"
         private const val PREFS_NAME = "muify_updates"
         private const val KEY_LAST_CHECK = "last_check_ms"
+        private const val KEY_LAST_ATTEMPT = "last_attempt_ms"
+        private const val KEY_AVAILABLE_UPDATE = "available_update_json"
+        private const val KEY_DISMISSED_VERSION = "dismissed_version"
         const val DEFAULT_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
     }
 }
