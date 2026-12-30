@@ -30,18 +30,19 @@ class UpdatePersistenceTest {
     }
 
     @Test
-    fun `automatic checks respect the daily interval and failed-attempt backoff`() {
+    fun `automatic checks respect the hourly interval and failed-attempt backoff`() {
         val now = 1_800_000_000_000L
-        val day = UpdateManager.DEFAULT_CHECK_INTERVAL_MS
+        val hour = UpdateManager.DEFAULT_CHECK_INTERVAL_MS
         val retry = UpdateCheckPolicy.FAILURE_RETRY_INTERVAL_MS
+        assertEquals(60L * 60L * 1000L, hour)
 
-        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, 0L, 0L, day))
-        assertFalse(UpdateCheckPolicy.isAutomaticCheckDue(now, now - 1_000L, now - 1_000L, day))
-        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, now - day, now - day, day))
-        // Failed automatic attempts retry after the shorter backoff instead of a full day.
-        assertFalse(UpdateCheckPolicy.isAutomaticCheckDue(now, now - day, now - retry + 1L, day))
-        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, now - day, now - retry, day))
+        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, 0L, 0L, hour))
+        assertFalse(UpdateCheckPolicy.isAutomaticCheckDue(now, now - 1_000L, now - 1_000L, hour))
+        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, now - hour, now - hour, hour))
+        // Failed automatic attempts retry after the shorter backoff instead of a full hour.
+        assertFalse(UpdateCheckPolicy.isAutomaticCheckDue(now, now - hour, now - retry + 1L, hour))
+        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, now - hour, now - retry, hour))
         // A clock that moved backwards does not suppress checks forever.
-        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, now + 60_000L, now + 60_000L, day))
+        assertTrue(UpdateCheckPolicy.isAutomaticCheckDue(now, now + 60_000L, now + 60_000L, hour))
     }
 }

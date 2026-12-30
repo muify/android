@@ -98,7 +98,7 @@ class UpdateManager(
         )
     }
 
-    /** Automatic check, throttled to once per day and silent on network errors. */
+    /** Automatic check, throttled to once per hour and silent on network errors. */
     fun checkIfDue() {
         val nowMs = now()
         if (!UpdateCheckPolicy.isAutomaticCheckDue(
@@ -409,6 +409,6 @@ class UpdateManager(
         private const val KEY_LAST_ATTEMPT = "last_attempt_ms"
         private const val KEY_AVAILABLE_UPDATE = "available_update_json"
         private const val KEY_DISMISSED_VERSION = "dismissed_version"
-        const val DEFAULT_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        const val DEFAULT_CHECK_INTERVAL_MS = 60L * 60L * 1000L
     }
 }

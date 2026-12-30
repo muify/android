@@ -140,8 +140,8 @@ across restarts and restore paused. Bulk pause/resume/stop coordinate both engin
 `UpdateManager` checks the public GitHub Releases API for `muify/android`, compares the release
 tag with `BuildConfig.VERSION_NAME` using semantic-version rules, selects the APK asset, downloads
 it to `filesDir/updates/`, and hands it to Android's package installer through a `FileProvider`.
-Automatic checks run when the app enters the foreground and every 6 hours while it stays in the
-foreground, throttled to at most one network request per 24 hours; Settings → Software updates
+Automatic checks run when the app enters the foreground and every hour while it stays in the
+foreground, throttled to at most one network request per hour; Settings → Software updates
 also has a manual check, release notes, download progress and an Install button.
 
 When a newer release is detected, the app shell shows a compact bottom prompt

@@ -11,8 +11,8 @@ credentials, API keys, or third-party update SDK are used.
    `BuildConfig.VERSION_NAME`. A release is offered only when the tag is strictly newer and carries
    an `.apk` asset over HTTPS.
 3. Asset selection prefers `*universal*.apk`, then `*muify*.apk`, then the first `.apk`.
-4. The app checks when it enters the foreground and every 6 hours while it stays in the
-   foreground, throttled to at most one successful network request per 24 hours (failed
+4. The app checks when it enters the foreground and every hour while it stays in the
+   foreground, throttled to at most one successful network request per hour (failed
    automatic checks retry after 30 minutes), and on demand from
    **Settings → Software updates → Check for updates**. The last discovered update and the
    dismissed prompt version are stored in app-private preferences so they survive restarts.

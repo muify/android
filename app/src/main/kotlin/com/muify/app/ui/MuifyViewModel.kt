@@ -272,7 +272,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
             // Cloud account: restore a saved session (/v1/auth/me) and load auth capabilities.
             container.accountManager.restoreSession()
             container.accountManager.refreshConfig()
-            // Check GitHub Releases once a day (silent when offline).
+            // Check GitHub Releases hourly (silent when offline).
             container.updates.checkIfDue()
             if (library.value.syncedFolders.isNotEmpty()) {
                 // Let the first frame settle before scanning folders on startup. Automatic checks
@@ -334,7 +334,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
 
     /**
      * Lightweight foreground-only ticker so a release published while the app stays open surfaces
-     * without a restart. [UpdateManager.checkIfDue] still throttles network calls to once per 24h
+     * without a restart. [UpdateManager.checkIfDue] still throttles network calls to once per hour
      * and stays silent on network errors.
      */
     private fun startUpdateRefreshLoop() {
@@ -2081,6 +2081,6 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         private const val MAX_PINS = 4
         private const val MAX_TORRENT_BYTES = 5 * 1024 * 1024
         private const val MAX_AUTO_ENRICH_TRACKS = 25
-        private const val UPDATE_REFRESH_INTERVAL_MS = 6L * 60L * 60L * 1000L
+        private const val UPDATE_REFRESH_INTERVAL_MS = 60L * 60L * 1000L
     }
 }
