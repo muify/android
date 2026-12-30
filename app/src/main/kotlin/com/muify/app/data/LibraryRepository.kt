@@ -222,7 +222,10 @@ class LibraryRepository(
             // One-time canonical album identity migration (old libraries mixed Spotify/local ids).
             val migrated = AlbumIdentityMigration.migrate(withRecent)
             if (migrated !== withRecent) changed = true
-            _data.value = applyEffectiveCloudToken(migrated)
+            val withEffectiveBase = applyEffectiveCloudToken(migrated)
+            // Persist a built-in base-URL migration (e.g. old domain -> api.muify.ir) once.
+            if (withEffectiveBase.cloud.baseUrl != migrated.cloud.baseUrl) changed = true
+            _data.value = withEffectiveBase
             cloudTokens?.onTokenChanged = { token ->
                 updateCloudState { it.copy(token = token) }
             }

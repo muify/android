@@ -23,7 +23,7 @@ Only when you use a feature that needs it:
 | Metadata, catalog search and artwork | MusicBrainz, Wikipedia/Wikidata, Deezer, iTunes Search, Cover Art Archive, LRCLIB |
 | Lyrics | `lrclib.net` |
 | Direct link downloads | The HTTPS URL you enter |
-| Cloud archive sync (optional) | The built-in Muify Cloud service (`muify.45-135-242-168.nip.io`) |
+| Cloud archive sync (optional) | The built-in Muify Cloud service (`api.muify.ir`) |
 | Telegram bot inbox (optional) | `api.telegram.org` or the local Bot API server URL you configure |
 | Torrents (off by default) | Public torrent indexes you search, plus BitTorrent peers/trackers for torrents you add |
 | App updates | `api.github.com` and GitHub release download URLs |

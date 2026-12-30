@@ -5,5 +5,5 @@ package com.muify.app.cloud
  * server URL is not user-configurable.
  */
 object AccountDefaults {
-    const val DEFAULT_BASE_URL: String = "https://muify.45-135-242-168.nip.io"
+    const val DEFAULT_BASE_URL: String = "https://api.muify.ir"
 }
