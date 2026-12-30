@@ -14,7 +14,7 @@ class CloudSyncDefaultsTest {
         assertTrue(cloud.enabled)
         assertEquals(0L, cloud.lastCatalogSyncAt)
         assertEquals("", cloud.token)
-        assertEquals("", cloud.baseUrl)
+        assertEquals(com.muify.app.model.DEFAULT_CLOUD_BASE_URL, cloud.baseUrl)
         assertTrue(cloud.pendingStatusTrackIds.isEmpty())
         assertTrue(cloud.pendingOfflineDownloadIds.isEmpty())
         assertTrue(cloud.pendingCloudTrackIds.isEmpty())

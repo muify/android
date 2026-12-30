@@ -96,7 +96,6 @@ fun SourcesScreen(
     val telegramTokenAccepted by vm.telegramTokenAccepted.collectAsStateWithLifecycle()
     val cloudProgress by vm.cloudProgress.collectAsStateWithLifecycle()
     val cloudConnecting by vm.cloudConnecting.collectAsStateWithLifecycle()
-    val cloudTokenAccepted by vm.cloudTokenAccepted.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val s = LocalStrings.current
     val settings = library.settings
@@ -131,8 +130,6 @@ fun SourcesScreen(
                     account = accountState,
                     progress = cloudProgress,
                     connecting = cloudConnecting,
-                    tokenAccepted = cloudTokenAccepted,
-                    onSave = { url, token, enabled -> vm.saveCloudConfig(url, token, enabled) },
                     onToggleEnabled = { enabled -> vm.setCloudEnabled(enabled) },
                     onSyncNow = { vm.syncCloudArchive() },
                     onDisconnect = { vm.disconnectCloud() },
@@ -1301,21 +1298,12 @@ private fun CloudArchiveCard(
     account: AccountState,
     progress: CloudArchiveProgress,
     connecting: Boolean,
-    tokenAccepted: Int,
-    onSave: (url: String, token: String, enabled: Boolean) -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onDisconnect: () -> Unit,
     onOpenAccount: () -> Unit,
 ) {
     val s = LocalStrings.current
-    var urlInput by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
-    var tokenInput by remember { mutableStateOf("") }
-    var showAdvanced by remember { mutableStateOf(false) }
-    // Clear the typed token once the manager has validated and saved it; never read the saved one.
-    LaunchedEffect(tokenAccepted) {
-        if (tokenAccepted > 0) tokenInput = ""
-    }
     val connected = state.token.isNotBlank()
     val signedIn = account as? AccountState.SignedIn
     val busy = connecting || progress.running
@@ -1338,7 +1326,9 @@ private fun CloudArchiveCard(
     ) {
         Spacer(Modifier.height(8.dp))
         if (signedIn != null) {
-            val email = signedIn.email.ifBlank { signedIn.user.email }
+            val username = signedIn.username.ifBlank { signedIn.user.username }.trim()
+            val email = signedIn.email.ifBlank { signedIn.user.email }.trim()
+            val handle = if (username.isNotBlank()) "@$username" else email
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1346,16 +1336,16 @@ private fun CloudArchiveCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = signedIn.user.effectiveDisplayName.ifBlank {
-                            email.ifBlank { s["sources.cloud.account_fallback"] }
+                            handle.ifBlank { s["sources.cloud.account_fallback"] }
                         },
                         style = MuifyType.RowTitle,
                         color = MuifyColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (signedIn.user.effectiveDisplayName.isNotBlank() && email.isNotBlank()) {
+                    if (signedIn.user.effectiveDisplayName.isNotBlank() && handle.isNotBlank()) {
                         Text(
-                            text = email,
+                            text = handle,
                             style = MuifyType.Caption,
                             color = MuifyColors.TextSecondary,
                             maxLines = 1,
@@ -1479,83 +1469,6 @@ private fun CloudArchiveCard(
                 text = if (progress.running) s["sources.syncing"] else s["sources.sync_now"],
                 onClick = onSyncNow,
                 enabled = connected && !busy,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(MuifyColors.Divider))
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MuifyTextButton(
-                text = if (showAdvanced) s["sources.cloud.hide_advanced"] else s["sources.cloud.advanced"],
-                onClick = { showAdvanced = !showAdvanced },
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = s["sources.cloud.manual_key"],
-                style = MuifyType.Caption,
-                color = MuifyColors.TextSecondary,
-            )
-        }
-        if (showAdvanced) {
-            Spacer(Modifier.height(6.dp))
-            MuifyTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                placeholder = s["sources.cloud.server_placeholder"],
-                enabled = !busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            )
-            Spacer(Modifier.height(8.dp))
-            MuifyTextField(
-                value = tokenInput,
-                onValueChange = { tokenInput = it },
-                placeholder = if (connected) {
-                    s["sources.cloud.key_placeholder_saved"]
-                } else {
-                    s["sources.cloud.key_placeholder"]
-                },
-                enabled = !busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onSave(urlInput, tokenInput, state.enabled) }),
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MuifyPillButton(
-                    text = when {
-                        connecting -> s["common.connecting"]
-                        connected -> s["common.save"]
-                        else -> s["sources.connect"]
-                    },
-                    onClick = { onSave(urlInput, tokenInput, state.enabled) },
-                    enabled = !busy,
-                )
-                if (connected) {
-                    MuifyTextButton(
-                        text = s["sources.disconnect"],
-                        onClick = onDisconnect,
-                        enabled = !connecting,
-                        color = MuifyColors.Error,
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = s["sources.cloud.key_storage_note"],
-                style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
-            )
-        } else {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = s["sources.cloud.existing_keys_note"],
-                style = MuifyType.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                color = MuifyColors.TextSecondary.copy(alpha = 0.8f),
             )
         }
     }

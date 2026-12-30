@@ -66,6 +66,7 @@ data class AccountUserDto(
     @SerialName("_id") val objectId: String = "",
     val id: String = "",
     val email: String = "",
+    val username: String = "",
     val displayName: String? = null,
     val plan: String? = null,
     val status: String? = null,
@@ -75,6 +76,8 @@ data class AccountUserDto(
     val userId: String get() = id.ifBlank { objectId }
 
     val effectiveDisplayName: String get() = displayName?.trim().orEmpty()
+
+    val effectiveUsername: String get() = username.trim()
 
     val isSuspended: Boolean get() = status.equals("suspended", ignoreCase = true)
 }
@@ -177,18 +180,17 @@ data class AccountDevicePollResponseDto(
 
 @Serializable
 private data class AccountRegisterRequestDto(
-    val email: String,
+    val username: String,
     val password: String,
     val captchaId: String,
     val captchaAnswer: String,
-    val displayName: String? = null,
     val client: String = "android",
     val label: String? = null,
 )
 
 @Serializable
 private data class AccountLoginRequestDto(
-    val email: String,
+    val identifier: String,
     val password: String,
     val captchaId: String? = null,
     val captchaAnswer: String? = null,
@@ -312,22 +314,20 @@ class AccountClient(
     /** `POST /v1/auth/register` — native client returns `{token, user, usage, csrfToken, session}`. */
     suspend fun register(
         baseUrl: String,
-        email: String,
+        username: String,
         password: String,
         captchaId: String,
         captchaAnswer: String,
-        displayName: String? = null,
         client: String = "android",
         label: String? = null,
     ): AccountAuthResponseDto {
         val payload = json.encodeToString(
             AccountRegisterRequestDto.serializer(),
             AccountRegisterRequestDto(
-                email = email.trim(),
+                username = username.trim(),
                 password = password,
                 captchaId = captchaId,
                 captchaAnswer = captchaAnswer,
-                displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
                 client = client,
                 label = label?.trim()?.takeIf { it.isNotEmpty() },
             ),
@@ -338,10 +338,10 @@ class AccountClient(
         return requestJson(request, AccountAuthResponseDto.serializer())
     }
 
-    /** `POST /v1/auth/login` — captcha fields are required only after the server asks for them. */
+    /** `POST /v1/auth/login` — `identifier` accepts a username or legacy email. */
     suspend fun login(
         baseUrl: String,
-        email: String,
+        identifier: String,
         password: String,
         captchaId: String? = null,
         captchaAnswer: String? = null,
@@ -351,7 +351,7 @@ class AccountClient(
         val payload = json.encodeToString(
             AccountLoginRequestDto.serializer(),
             AccountLoginRequestDto(
-                email = email.trim(),
+                identifier = identifier.trim(),
                 password = password,
                 captchaId = captchaId?.trim()?.takeIf { it.isNotEmpty() },
                 captchaAnswer = captchaAnswer?.trim()?.takeIf { it.isNotEmpty() },
@@ -498,12 +498,14 @@ class AccountClient(
         val code = raw.code
         val retryAfter = raw.retryAfterSeconds
         val message = when (serverCode) {
+            "username_taken" -> "That username is already taken. Try another one."
+            "invalid_username" -> "Username must be 3-32 characters using letters, numbers, or . _ -."
             "email_taken" -> "An account with this email already exists. Sign in instead."
             "invalid_email" -> "Enter a valid email address."
             "weak_password" -> serverMessage.ifBlank { "Choose a stronger password." }
             "captcha_invalid" -> "That captcha answer was incorrect. Try again."
             "captcha_required" -> serverMessage.ifBlank { "Complete the captcha to continue." }
-            "invalid_credentials" -> "Incorrect email or password."
+            "invalid_credentials" -> "Incorrect username or password."
             "account_suspended" -> "This account is suspended."
             "unauthorized" -> "Your session has expired. Sign in again."
             "google_unavailable" -> "Google sign-in isn't available right now."
@@ -515,7 +517,7 @@ class AccountClient(
                 401 -> "Your session has expired. Sign in again."
                 403 -> serverMessage.ifBlank { "This account can't do that right now." }
                 404 -> serverMessage.ifBlank { "The requested account resource wasn't found." }
-                409 -> serverMessage.ifBlank { "An account with this email already exists." }
+                409 -> serverMessage.ifBlank { "That account already exists." }
                 429 -> rateLimitMessage(retryAfter, serverMessage)
                 in 500..599 -> "Muify Cloud had a problem (HTTP $code). Try again later."
                 else -> serverMessage.ifBlank { "Muify Cloud request failed (HTTP $code)." }

@@ -45,6 +45,7 @@ sealed interface AccountState {
     data class SignedIn(
         val user: AccountUserDto,
         val email: String,
+        val username: String,
         val plan: AccountPlan,
         val usage: AccountUsageDto,
     ) : AccountState
@@ -63,10 +64,10 @@ sealed interface DeviceLinkState {
 }
 
 /**
- * Owns cloud account authentication: email/password sign-in and sign-up with captcha, the
- * browser device-link flow (Google or password on the web, no embedded OAuth SDK), session
- * restoration via `/v1/auth/me`, sign-out, and the secure session-token handoff to
- * [CloudTokenProvider].
+ * Owns cloud account authentication: in-app username/password sign-in and sign-up with captcha,
+ * the optional browser device-link flow (Google; disabled while the server has no OAuth
+ * credentials), session restoration via `/v1/auth/me`, sign-out, and secure session-token
+ * handoff to [CloudTokenProvider].
  */
 class AccountManager(
     private val client: AccountClient,
@@ -149,15 +150,15 @@ class AccountManager(
         }
     }
 
-    /** Signs in with email and password. Captcha fields are supplied after [captcha_required]. */
+    /** Signs in with a username (or legacy email) and password. */
     fun login(
-        email: String,
+        identifier: String,
         password: String,
         captchaId: String? = null,
         captchaAnswer: String? = null,
     ) {
-        val cleanEmail = email.trim()
-        val validation = validateEmail(cleanEmail) ?: validatePasswordPresent(password)
+        val cleanIdentifier = identifier.trim()
+        val validation = validateIdentifier(cleanIdentifier) ?: validatePasswordPresent(password)
         if (validation != null) {
             setError(validation)
             return
@@ -172,7 +173,7 @@ class AccountManager(
                 val response = withContext(io) {
                     client.login(
                         baseUrl = base,
-                        email = cleanEmail,
+                        identifier = cleanIdentifier,
                         password = password,
                         captchaId = captchaId?.trim()?.takeIf { it.isNotEmpty() },
                         captchaAnswer = captchaAnswer?.trim()?.takeIf { it.isNotEmpty() },
@@ -191,17 +192,16 @@ class AccountManager(
         }
     }
 
-    /** Creates a free account with email, password and the current captcha answer. */
+    /** Creates a free account with username, password and the current captcha answer. */
     fun register(
-        email: String,
+        username: String,
         password: String,
         captchaId: String,
         captchaAnswer: String,
-        displayName: String? = null,
     ) {
-        val cleanEmail = email.trim()
+        val cleanUsername = username.trim()
         val minLength = _config.value.effectiveMinPasswordLength
-        val validation = validateEmail(cleanEmail)
+        val validation = validateUsername(cleanUsername)
             ?: validatePasswordPresent(password)
             ?: if (password.length < minLength) {
                 strings.format("account.error.password_too_short", minLength)
@@ -227,11 +227,10 @@ class AccountManager(
                 val response = withContext(io) {
                     client.register(
                         baseUrl = base,
-                        email = cleanEmail,
+                        username = cleanUsername,
                         password = password,
                         captchaId = captchaId.trim(),
                         captchaAnswer = captchaAnswer.trim(),
-                        displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
                         client = clientName,
                         label = deviceLabel,
                     )
@@ -459,9 +458,14 @@ class AccountManager(
 
     private fun currentBaseUrl(): String = AccountUrls.requireBaseUrl(baseUrlProvider())
 
-    private fun validateEmail(email: String): String? = when {
-        email.isBlank() -> strings["account.error.email_required"]
-        !EMAIL_PATTERN.matches(email) -> strings["account.error.email_invalid"]
+    private fun validateIdentifier(identifier: String): String? = when {
+        identifier.isBlank() -> strings["account.error.username_required"]
+        else -> null
+    }
+
+    private fun validateUsername(username: String): String? = when {
+        username.isBlank() -> strings["account.error.username_required"]
+        !USERNAME_PATTERN.matches(username) -> strings["account.error.username_invalid"]
         else -> null
     }
 
@@ -475,12 +479,14 @@ class AccountManager(
 
     private fun applySignedIn(me: AccountMeResponseDto) {
         val email = me.user.email.trim()
+        val username = me.user.effectiveUsername
         val plan = AccountPlan.from(me.plan ?: me.usage.plan ?: me.user.plan)
         _captcha.value = null
         _notice.value = null
         _state.value = AccountState.SignedIn(
             user = me.user,
             email = email,
+            username = username,
             plan = plan,
             usage = me.usage,
         )
@@ -494,12 +500,14 @@ class AccountManager(
         }
         tokens.setAccountToken(token)
         val email = response.user.email.trim()
+        val username = response.user.effectiveUsername
         val plan = AccountPlan.from(response.plan ?: response.usage.plan ?: response.user.plan)
         _captcha.value = null
         _notice.value = null
         _state.value = AccountState.SignedIn(
             user = response.user,
             email = email,
+            username = username,
             plan = plan,
             usage = response.usage,
         )
@@ -602,6 +610,8 @@ class AccountManager(
         return when (errorCode) {
             "insecure_url" -> s["account.error.insecure_url"]
             "invalid_url" -> s["account.error.invalid_url"]
+            "username_taken" -> serverOr("account.error.username_taken")
+            "invalid_username" -> s["account.error.username_invalid"]
             "email_taken" -> serverOr("account.error.email_taken")
             "invalid_email" -> s["account.error.email_invalid"]
             "weak_password" -> serverOr("account.error.weak_password")
@@ -631,6 +641,6 @@ class AccountManager(
     }
 
     companion object {
-        private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+        private val USERNAME_PATTERN = Regex("^[\\p{L}\\p{N}._-]{3,32}$")
     }
 }

@@ -1,10 +1,9 @@
 package com.muify.app.cloud
 
 /**
- * Deployment-specific account defaults. The public build leaves this empty so the app never
- * hard-codes a private cloud host; the private cloud-archive overlay replaces [DEFAULT_BASE_URL]
- * with the deployment's server origin.
+ * Built-in Muify Cloud endpoint. Accounts are created and signed in directly in the app; the
+ * server URL is not user-configurable.
  */
 object AccountDefaults {
-    const val DEFAULT_BASE_URL: String = ""
+    const val DEFAULT_BASE_URL: String = "https://muify.45-135-242-168.nip.io"
 }

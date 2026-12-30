@@ -23,17 +23,24 @@ internal val accountStrings: Map<String, Pair<String, String>> = mapOf(
     ),
     "account.continue_google" to l10n("ادامه با گوگل", "Continue with Google"),
     "account.google_hint" to l10n(
-        "مرورگر را برای اتصال این دستگاه باز می‌کند. با گوگل یا ایمیل Muify Cloud هم کار می‌کند.",
-        "Opens your browser to link this device. Works with Google or your Muify Cloud email.",
+        "برای اتصال این دستگاه، گوگل را در مرورگر باز می‌کند.",
+        "Opens Google in your browser to link this device.",
     ),
-    "account.or_email" to l10n("یا با ایمیل", "or with email"),
+    "account.google_disabled_hint" to l10n(
+        "ورود با گوگل در حال حاضر غیرفعال است. با نام کاربری و رمز عبور وارد شوید.",
+        "Google sign-in is currently disabled. Use your username and password.",
+    ),
+    "account.or_email" to l10n("یا با نام کاربری و رمز عبور", "or with username and password"),
     "account.have_account" to l10n("از قبل حساب دارید؟", "Already have an account?"),
     "account.new_to_cloud" to l10n("تازه به Muify Cloud آمده‌اید؟", "New to Muify Cloud?"),
 
     // Fields
     "account.field.display_name" to l10n("نام نمایشی (اختیاری)", "Display name (optional)"),
+    "account.field.username" to l10n("نام کاربری", "Username"),
+    "account.field.username_or_email" to l10n("نام کاربری", "Username"),
     "account.field.email" to l10n("ایمیل", "Email"),
     "account.field.password" to l10n("رمز عبور", "Password"),
+    "account.field.password_confirm" to l10n("تکرار رمز عبور", "Confirm password"),
     "account.field.password_min" to l10n(
         "رمز عبور (حداقل %1\$d نویسه)",
         "Password (at least %1\$d characters)",
@@ -42,9 +49,20 @@ internal val accountStrings: Map<String, Pair<String, String>> = mapOf(
     "account.field.hide" to l10n("پنهان", "Hide"),
 
     // Inline form validation
+    "account.error.username_required" to l10n("نام کاربری خود را وارد کنید.", "Enter your username."),
+    "account.error.username_invalid" to l10n(
+        "نام کاربری باید ۳ تا ۳۲ نویسه باشد و فقط حروف، عدد و . _ - داشته باشد.",
+        "Username must be 3-32 characters using letters, numbers, or . _ -.",
+    ),
+    "account.error.username_taken" to l10n(
+        "این نام کاربری قبلاً گرفته شده است. نام دیگری انتخاب کنید.",
+        "That username is already taken. Try another one.",
+    ),
     "account.error.email_required" to l10n("ایمیل خود را وارد کنید.", "Enter your email address."),
     "account.error.email_invalid" to l10n("یک ایمیل معتبر وارد کنید.", "Enter a valid email address."),
     "account.error.password_required" to l10n("رمز عبور خود را وارد کنید.", "Enter your password."),
+    "account.error.password_confirm_required" to l10n("تکرار رمز عبور را وارد کنید.", "Confirm your password."),
+    "account.error.password_mismatch" to l10n("رمز عبور و تکرار آن یکسان نیستند.", "Passwords do not match."),
     "account.error.password_too_short" to l10n(
         "رمز عبور باید حداقل %1\$d نویسه باشد.",
         "Password must be at least %1\$d characters.",
@@ -117,7 +135,7 @@ internal val accountStrings: Map<String, Pair<String, String>> = mapOf(
         "برای ادامه، پرسش امنیتی را پاسخ دهید.",
         "Enter the captcha to continue.",
     ),
-    "account.error.invalid_credentials" to l10n("ایمیل یا رمز عبور اشتباه است.", "Incorrect email or password."),
+    "account.error.invalid_credentials" to l10n("نام کاربری یا رمز عبور اشتباه است.", "Incorrect username or password."),
     "account.error.account_suspended" to l10n("این حساب تعلیق شده است.", "This account is suspended."),
     "account.error.unauthorized" to l10n(
         "نشست شما منقضی شده است. دوباره وارد شوید.",
@@ -181,8 +199,8 @@ internal val accountStrings: Map<String, Pair<String, String>> = mapOf(
         "The requested account resource wasn't found.",
     ),
     "account.error.conflict" to l10n(
-        "حسابی با این ایمیل از قبل وجود دارد.",
-        "An account with this email already exists.",
+        "این حساب از قبل وجود دارد.",
+        "That account already exists.",
     ),
     "account.error.server_status" to l10n(
         "Muify Cloud مشکلی داشت (HTTP %1\$d). بعداً دوباره تلاش کنید.",
@@ -194,8 +212,8 @@ internal val accountStrings: Map<String, Pair<String, String>> = mapOf(
     ),
     "account.error.request_failed" to l10n("درخواست Muify Cloud ناموفق بود.", "Muify Cloud request failed."),
     "account.error.network" to l10n(
-        "به Muify Cloud دسترسی پیدا نشد. نشانی سرور و اتصال خود را بررسی کنید.",
-        "Couldn't reach Muify Cloud. Check the server URL and your connection.",
+        "به Muify Cloud دسترسی پیدا نشد. اتصال خود را بررسی کنید.",
+        "Couldn't reach Muify Cloud. Check your connection.",
     ),
     "account.error.bad_response" to l10n(
         "پاسخ غیرمنتظره‌ای از Muify Cloud دریافت شد.",

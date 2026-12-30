@@ -31,8 +31,8 @@ object MuifyIds {
     const val CLOUD_PLAYLIST = "cloud-archive"
 }
 
-/** Cloud server URL stays empty until the user configures their own self-hosted server. */
-const val DEFAULT_CLOUD_BASE_URL = ""
+/** Built-in Muify Cloud endpoint. */
+const val DEFAULT_CLOUD_BASE_URL = "https://muify.45-135-242-168.nip.io"
 
 const val UNKNOWN_ARTIST = "Unknown Artist"
 const val UNKNOWN_ALBUM = "Unknown Album"

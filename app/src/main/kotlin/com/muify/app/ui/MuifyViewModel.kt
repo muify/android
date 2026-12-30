@@ -432,19 +432,18 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     // ---------------------------------------------------------------------------------------------
 
     fun accountLogin(
-        email: String,
+        identifier: String,
         password: String,
         captchaId: String? = null,
         captchaAnswer: String? = null,
-    ) = container.accountManager.login(email, password, captchaId, captchaAnswer)
+    ) = container.accountManager.login(identifier, password, captchaId, captchaAnswer)
 
     fun accountRegister(
-        email: String,
+        username: String,
         password: String,
         captchaId: String,
         captchaAnswer: String,
-        displayName: String? = null,
-    ) = container.accountManager.register(email, password, captchaId, captchaAnswer, displayName)
+    ) = container.accountManager.register(username, password, captchaId, captchaAnswer)
 
     fun refreshAccountCaptcha() = container.accountManager.refreshCaptcha()
 

@@ -200,13 +200,15 @@ fun SettingsScreen(
                     val title = s["settings.account.title"]
                     val subtitle = when (val state = accountState) {
                         is AccountState.SignedIn -> {
-                            val email = state.email.ifBlank { state.user.email }
+                            val username = state.username.ifBlank { state.user.username }.trim()
+                            val email = state.email.ifBlank { state.user.email }.trim()
+                            val identity = if (username.isNotBlank()) "@$username" else email
                             val planLabel = s[
                                 if (state.plan == AccountPlan.MEMBER) "account.plan.member" else "account.plan.free",
                             ]
                             s.format(
                                 "settings.account.signed_in_subtitle",
-                                email.ifBlank { s["settings.account.signed_in"] },
+                                identity.ifBlank { s["settings.account.signed_in"] },
                                 planLabel,
                             )
                         }

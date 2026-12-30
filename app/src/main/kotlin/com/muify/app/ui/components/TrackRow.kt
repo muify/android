@@ -601,12 +601,6 @@ private fun TrackRowTrailing(
             cloudState != TrackCloudUiState.OFFLINE_QUEUED &&
             cloudState != TrackCloudUiState.OFFLINE_DOWNLOADING
         ) {
-            if (cloudRequest) {
-                CloudRequestBadge(
-                    showLabel = false,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
-            }
             IconButton48(
                 icon = Icons.Rounded.Download,
                 contentDescription = strings.format("track_row.download_to_device", track.title),

@@ -826,7 +826,7 @@ class CloudMergeTest {
         """.trimIndent()
         val data = json.decodeFromString<AppData>(legacy)
         assertEquals(CloudArchiveState(), data.cloud)
-        assertEquals("", data.cloud.baseUrl)
+        assertEquals(com.muify.app.model.DEFAULT_CLOUD_BASE_URL, data.cloud.baseUrl)
         assertEquals("", data.cloud.token)
         assertTrue(data.cloud.enabled)
         assertEquals(0L, data.cloud.lastCatalogSyncAt)

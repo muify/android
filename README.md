@@ -4,7 +4,7 @@ A local-first, offline music player for Android. Muify keeps your library on you
 audio you own or legally download, and never asks for an account. No ads, no streaming service
 integration, no telemetry.
 
-Built with Kotlin, Jetpack Compose, and Media3. Version **1.3.3**.
+Built with Kotlin, Jetpack Compose, and Media3. Version **1.3.4**.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="Home" />
@@ -35,12 +35,13 @@ Built with Kotlin, Jetpack Compose, and Media3. Version **1.3.3**.
   own Telegram bot as a private file inbox.
 - **Legal sources** — search and download Creative Commons / public-domain audio from the
   Internet Archive, with licence and attribution kept on each track.
-- **Cloud archive and account (optional)** — connect a Muify Cloud archive server in
-  **Settings → Music sources** and sign in with email/password or Google (device approval) to
-  merge its artists, albums and tracks into this phone, stream cloud audio or download it before
-  falling back to other sources. Session tokens are stored in Android Keystore-backed private
-  storage; a manual API key stays available under Advanced. Nothing connects until you configure
-  it.
+- **Cloud archive and account (optional)** — the app connects to the built-in Muify Cloud
+  service. In **Settings → Account** you can sign in or create an account with a username and
+  password (with confirmation) entirely in the app; Google is shown but disabled until the
+  server enables it. Signing in merges the archive's artists, albums and tracks into this phone,
+  streams cloud audio and downloads it before falling back to other sources. Session tokens are
+  stored in Android Keystore-backed private storage; the server address is built in and no
+  server-URL or API-key box is shown. Local playback never requires an account.
 - **Spotify export import (metadata only)** — convert your own Spotify export locally; no Spotify
   account, credentials or audio are involved.
 - **One-tap smart download** — for a missing track, Muify resolves the best direct, Internet

@@ -23,7 +23,7 @@ Only when you use a feature that needs it:
 | Metadata, catalog search and artwork | MusicBrainz, Wikipedia/Wikidata, Deezer, iTunes Search, Cover Art Archive, LRCLIB |
 | Lyrics | `lrclib.net` |
 | Direct link downloads | The HTTPS URL you enter |
-| Cloud archive sync (optional) | The self-hosted Muify Cloud server URL you configure |
+| Cloud archive sync (optional) | The built-in Muify Cloud service (`muify.45-135-242-168.nip.io`) |
 | Telegram bot inbox (optional) | `api.telegram.org` or the local Bot API server URL you configure |
 | Torrents (off by default) | Public torrent indexes you search, plus BitTorrent peers/trackers for torrents you add |
 | App updates | `api.github.com` and GitHub release download URLs |
@@ -32,8 +32,9 @@ Only when you use a feature that needs it:
 
 - A Telegram bot token, if you add one, is stored in app-private storage and sent only to Telegram
   (or your configured local Bot API server).
-- A cloud archive server URL and API token, if you configure them, are stored in app-private
-  storage; the token is sent only to that server as a Bearer token.
+- A cloud account session token, if you sign in, is stored in Android Keystore-backed private
+  storage and sent only to the built-in Muify Cloud service as a Bearer token. The server address
+  is fixed in the app; no manual API key is accepted.
 - Torrent search/download state is stored locally under `files/torrents/`.
 - Spotify exports are processed locally. The app never accesses a Spotify account and never
   includes Spotify credentials. Generated Spotify import files are excluded from git.

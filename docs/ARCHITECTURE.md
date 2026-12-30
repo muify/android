@@ -106,10 +106,10 @@ launch.
   addresses rejected), resumable download, foreground notification.
 - **Telegram bot inbox**: user's own `@BotFather` bot token (app-private storage). Polls official
   Bot API for audio posted after the bot joined; optional self-hosted Bot API URL for files >20 MB.
-- **Cloud archive (self-hosted, optional)**: user-configured server URL and API token
-  (app-private storage). Incrementally merges the archive's artists, albums and tracks into the
-  library (cloud wins on conflicts; local files/playlists preserved) and downloads requested
-  cloud audio. No connection is made until a URL and token are saved.
+- **Cloud archive (built-in service, optional)**: users sign in or create an account with a
+  username/password on the built-in Muify Cloud endpoint (session token in app-private storage).
+  Incrementally merges the archive's artists, albums and tracks into the library (cloud wins on
+  conflicts; local files/playlists preserved) and downloads requested cloud audio.
 - **Catalog search & enrichment**: keyless MusicBrainz, Wikipedia, Deezer and iTunes metadata,
   LRCLIB lyrics, Cover Art Archive artwork. Missing album tracks become metadata-only rows.
 

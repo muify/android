@@ -111,7 +111,7 @@ class AccountManagerTest {
     ): String = """
         {
           "token":"$token",
-          "user":{"id":"u1","email":"$email","displayName":"Listener","plan":"$plan","status":"active"},
+          "user":{"id":"u1","email":"$email","username":"listener","displayName":"Listener","plan":"$plan","status":"active"},
           "usage":{
             "day":"2026-12-29","resetsInMs":3600000,"plan":"$plan",
             "streams":{"used":4,"limit":${if (plan == "member") "null" else "100"}},
@@ -125,7 +125,7 @@ class AccountManagerTest {
     private val freeAuthBody = """
         {
           "token":"registered-token",
-          "user":{"id":"u2","email":"new@example.com","displayName":"New","plan":"free"},
+          "user":{"id":"u2","email":null,"username":"newuser","displayName":"newuser","plan":"free"},
           "usage":{"plan":"free","streams":{"used":0,"limit":100},"downloads":{"used":0,"limit":2},"downloadBytes":0}
         }
     """.trimIndent()
@@ -147,9 +147,10 @@ class AccountManagerTest {
             val manager = harness.manager
             var sessionEvent: Boolean? = null
             manager.onSessionChanged = { sessionEvent = it }
-            manager.login("listener@example.com", "password123")
+            manager.login("listener", "password123")
             val signedIn = awaitState(manager) { it is AccountState.SignedIn } as AccountState.SignedIn
             assertEquals("listener@example.com", signedIn.email)
+            assertEquals("listener", signedIn.username)
             assertEquals(AccountPlan.MEMBER, signedIn.plan)
             assertEquals(4, signedIn.usage.streamsUsed)
             assertEquals(1_048_576L, signedIn.usage.downloadBytes)
@@ -160,7 +161,7 @@ class AccountManagerTest {
             assertEquals("session-token", harness.tokens.currentToken())
             assertEquals("session-token", harness.store.read(SecureTokenKeys.ACCOUNT_SESSION))
             val loginBody = harness.bodiesFor("/v1/auth/login").single()
-            assertTrue(loginBody.contains("\"email\":\"listener@example.com\""))
+            assertTrue(loginBody.contains("\"identifier\":\"listener\""))
             assertTrue(loginBody.contains("\"client\":\"android\""))
 
             manager.logout()
@@ -260,41 +261,43 @@ class AccountManagerTest {
         }
         try {
             val manager = harness.manager
-            manager.register(" new@example.com ", "password123", "cap-7", "9", "New")
+            manager.register(" newuser ", "password123", "cap-7", "9")
             val signedIn = awaitState(manager) { it is AccountState.SignedIn } as AccountState.SignedIn
-            assertEquals("new@example.com", signedIn.email)
+            assertEquals("", signedIn.email)
+            assertEquals("newuser", signedIn.username)
             assertEquals(AccountPlan.FREE, signedIn.plan)
             assertEquals(100, signedIn.usage.streamsLimit)
             assertEquals(2, signedIn.usage.downloadsLimit)
             assertEquals("registered-token", harness.store.read(SecureTokenKeys.ACCOUNT_SESSION))
             val body = harness.bodiesFor("/v1/auth/register").single()
+            assertTrue(body.contains("\"username\":\"newuser\""))
             assertTrue(body.contains("\"captchaId\":\"cap-7\""))
             assertTrue(body.contains("\"captchaAnswer\":\"9\""))
-            assertTrue(body.contains("\"displayName\":\"New\""))
+            assertFalse(body.contains("displayName"))
         } finally {
             harness.close()
         }
     }
 
     @Test
-    fun `register validation and email-taken errors stay signed out`() = runBlocking {
+    fun `register validation and username-taken errors stay signed out`() = runBlocking {
         val harness = Harness { request, _ ->
             if (request.url.encodedPath == "/v1/auth/register") {
-                error(request, 409, "email_taken", "Email already registered")
+                error(request, 409, "username_taken", "Username already taken")
             } else {
                 error(request, 404, "not_found")
             }
         }
         try {
             val manager = harness.manager
-            manager.register("new@example.com", "short", "cap-1", "9")
+            manager.register("newuser", "short", "cap-1", "9")
             val validation = manager.state.value as AccountState.Error
             assertTrue(validation.message.contains("at least 8"))
             assertTrue(harness.requests.isEmpty())
 
-            manager.register("new@example.com", "password123", "cap-1", "9")
+            manager.register("newuser", "password123", "cap-1", "9")
             val taken = awaitState(manager) { it is AccountState.Error } as AccountState.Error
-            assertTrue(taken.message.contains("already exists", ignoreCase = true))
+            assertTrue(taken.message.contains("taken", ignoreCase = true))
             assertNull(harness.store.read(SecureTokenKeys.ACCOUNT_SESSION))
             assertEquals("", harness.tokens.currentToken())
         } finally {

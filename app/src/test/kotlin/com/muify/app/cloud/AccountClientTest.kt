@@ -143,7 +143,7 @@ class AccountClientTest {
               "token": "session-token-1",
               "csrfToken": "csrf",
               "session": {"id":"sess-1","client":"android","label":"Muify Android","current":true},
-              "user": {"_id":"user-1","email":"listener@example.com","displayName":"Reza","plan":"member","status":"active"},
+              "user": {"_id":"user-1","email":"listener@example.com","username":"listener","displayName":"Reza","plan":"member","status":"active"},
               "usage": {
                 "day":"2026-12-29","resetsInMs":3600000,"plan":"member",
                 "streams":{"used":7,"limit":null},
@@ -153,13 +153,13 @@ class AccountClientTest {
             }
         """.trimIndent()
         val (api, requests) = client { request -> json(request, 200, body) }
-        val result = api.login(baseUrl, " listener@example.com ", "hunter22", client = "android", label = "Pixel")
+        val result = api.login(baseUrl, " listener ", "hunter22", client = "android", label = "Pixel")
         val request = requests.single()
         assertEquals("https://cloud.example/v1/auth/login", request.url.toString())
         assertEquals("POST", request.method)
         assertNull(request.header("Authorization"))
         val sent = requestBody(request)
-        assertTrue(sent.contains("\"email\":\"listener@example.com\""))
+        assertTrue(sent.contains("\"identifier\":\"listener\""))
         assertTrue(sent.contains("\"password\":\"hunter22\""))
         assertTrue(sent.contains("\"client\":\"android\""))
         assertTrue(sent.contains("\"label\":\"Pixel\""))
@@ -168,6 +168,7 @@ class AccountClientTest {
         assertEquals("session-token-1", result.token)
         assertEquals("user-1", result.user.userId)
         assertEquals("listener@example.com", result.user.email)
+        assertEquals("listener", result.user.username)
         assertEquals("Reza", result.user.displayName)
         assertEquals("member", result.user.plan)
         assertEquals("member", result.usage.plan)
@@ -203,33 +204,34 @@ class AccountClientTest {
     }
 
     @Test
-    fun `register posts captcha and optional display name`() = runBlocking {
+    fun `register posts username and captcha fields`() = runBlocking {
         val body = """
             {
               "token":"reg-token",
-              "user":{"id":"u2","email":"new@example.com","displayName":"New Listener","plan":"free"},
+              "user":{"id":"u2","email":null,"username":"newuser","displayName":"newuser","plan":"free"},
               "usage":{"day":"2026-12-29","plan":"free","streams":{"used":0,"limit":100},"downloads":{"used":0,"limit":2},"downloadBytes":0}
             }
         """.trimIndent()
         val (api, requests) = client { request -> json(request, 200, body) }
         val result = api.register(
             baseUrl = baseUrl,
-            email = "new@example.com",
+            username = " newuser ",
             password = "password123",
             captchaId = "cap-2",
             captchaAnswer = "9",
-            displayName = "New Listener",
         )
         val request = requests.single()
         assertEquals("https://cloud.example/v1/auth/register", request.url.toString())
         assertEquals("POST", request.method)
         val sent = requestBody(request)
+        assertTrue(sent.contains("\"username\":\"newuser\""))
         assertTrue(sent.contains("\"captchaId\":\"cap-2\""))
         assertTrue(sent.contains("\"captchaAnswer\":\"9\""))
-        assertTrue(sent.contains("\"displayName\":\"New Listener\""))
+        assertFalse(sent.contains("displayName"))
+        assertFalse(sent.contains("\"email\""))
         assertTrue(sent.contains("\"client\":\"android\""))
         assertEquals("reg-token", result.token)
-        assertEquals("New Listener", result.user.displayName)
+        assertEquals("newuser", result.user.username)
     }
 
     @Test
@@ -324,13 +326,18 @@ class AccountClientTest {
     fun `error mapping covers auth statuses and codes`() = runBlocking {
         suspend fun errorFor(code: Int, body: String, retryAfter: String? = null): AccountApiException {
             val (api, _) = client { request -> json(request, code, body, retryAfter) }
-            return expectApiError { api.login(baseUrl, "a@example.com", "password1") }
+            return expectApiError { api.login(baseUrl, "listener", "password1") }
         }
 
         val taken = errorFor(409, """{"error":{"code":"email_taken","message":"taken"}}""")
         assertEquals(409, taken.statusCode)
         assertEquals("email_taken", taken.errorCode)
         assertTrue(taken.message!!.contains("already exists"))
+        val usernameTaken = errorFor(409, """{"error":{"code":"username_taken","message":"taken"}}""")
+        assertEquals("username_taken", usernameTaken.errorCode)
+        assertTrue(usernameTaken.message!!.contains("username", ignoreCase = true))
+        val invalidUsername = errorFor(400, """{"error":{"code":"invalid_username","message":"bad"}}""")
+        assertTrue(invalidUsername.message!!.contains("Username", ignoreCase = true))
 
         val invalidEmail = errorFor(400, """{"error":{"code":"invalid_email","message":"bad"}}""")
         assertTrue(invalidEmail.message!!.contains("valid email"))

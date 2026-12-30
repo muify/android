@@ -52,16 +52,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.muify.app.cloud.AccountDefaults
 import com.muify.app.cloud.AccountPlan
 import com.muify.app.cloud.AccountState
-import com.muify.app.cloud.AccountUserDto
 import com.muify.app.cloud.DeviceLinkState
 import com.muify.app.cloud.displayLabel
-import com.muify.app.i18n.AppLanguage
-import com.muify.app.i18n.AppStrings
 import com.muify.app.i18n.LocalStrings
-import com.muify.app.i18n.stringsFor
 import com.muify.app.ui.MuifyViewModel
 import com.muify.app.ui.components.MuifyBrandMark
 import com.muify.app.ui.components.MuifyPillButton
@@ -77,14 +72,13 @@ private enum class AccountMode(val labelKey: String) {
     CREATE("account.mode.create"),
 }
 
-private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+private val USERNAME_PATTERN = Regex("^[\\p{L}\\p{N}._-]{3,32}$")
 
 @Composable
 fun AccountScreen(
     vm: MuifyViewModel,
     onBack: () -> Unit,
 ) {
-    val library by vm.library.collectAsStateWithLifecycle()
     val accountState by vm.accountState.collectAsStateWithLifecycle()
     val config by vm.accountConfig.collectAsStateWithLifecycle()
     val captcha by vm.accountCaptcha.collectAsStateWithLifecycle()
@@ -136,6 +130,7 @@ fun AccountScreen(
                         vm = vm,
                         state = accountState,
                         minPasswordLength = config.effectiveMinPasswordLength,
+                        googleEnabled = config.googleEnabled,
                         captchaId = captcha?.id,
                         captchaPrompt = captcha?.prompt,
                         notice = notice,
@@ -143,13 +138,6 @@ fun AccountScreen(
                         deviceWaiting = deviceWaiting,
                     )
                 }
-            }
-            item(key = "server") {
-                ServerSettingsCard(
-                    vm = vm,
-                    currentBaseUrl = library.cloud.baseUrl.ifBlank { AccountDefaults.DEFAULT_BASE_URL },
-                    loading = loading,
-                )
             }
         }
     }
@@ -170,6 +158,9 @@ private fun SignedInView(
 ) {
     val s = LocalStrings.current
     val displayName = state.user.effectiveDisplayName
+    val handle = state.username.ifBlank { state.user.username }.trim()
+    val email = state.email.ifBlank { state.user.email }.trim()
+    val secondary = if (handle.isNotBlank()) "@$handle" else email
     SettingsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -198,7 +189,7 @@ private fun SignedInView(
                     Spacer(Modifier.height(1.dp))
                 }
                 Text(
-                    text = state.email.ifBlank { state.user.email }.ifBlank { s["account.cloud_account"] },
+                    text = secondary.ifBlank { s["account.cloud_account"] },
                     style = if (displayName.isNotBlank()) MuifyType.BodySmall else MuifyType.RowTitle,
                     color = if (displayName.isNotBlank()) MuifyColors.TextSecondary else MuifyColors.TextPrimary,
                     maxLines = 2,
@@ -317,6 +308,7 @@ private fun SignedOutView(
     vm: MuifyViewModel,
     state: AccountState,
     minPasswordLength: Int,
+    googleEnabled: Boolean,
     captchaId: String?,
     captchaPrompt: String?,
     notice: String?,
@@ -325,13 +317,14 @@ private fun SignedOutView(
 ) {
     val s = LocalStrings.current
     var mode by remember { mutableStateOf(AccountMode.SIGN_IN) }
-    var email by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var captchaAnswer by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var emailError by remember { mutableStateOf<String?>(null) }
+    var usernameError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
+    var confirmError by remember { mutableStateOf<String?>(null) }
     var captchaError by remember { mutableStateOf<String?>(null) }
 
     val stateCaptcha = state as? AccountState.CaptchaRequired
@@ -351,9 +344,12 @@ private fun SignedOutView(
 
     fun switchMode(next: AccountMode) {
         if (next == mode || loading || deviceWaiting != null) return
-        emailError = null
+        usernameError = null
         passwordError = null
+        confirmError = null
         captchaError = null
+        password = ""
+        confirmPassword = ""
         mode = next
         if (next == AccountMode.CREATE) {
             vm.clearAccountNotice()
@@ -365,10 +361,11 @@ private fun SignedOutView(
     }
 
     fun submit() {
-        val cleanEmail = email.trim()
-        emailError = when {
-            cleanEmail.isBlank() -> s["account.error.email_required"]
-            !EMAIL_PATTERN.matches(cleanEmail) -> s["account.error.email_invalid"]
+        val cleanUsername = username.trim()
+        usernameError = when {
+            cleanUsername.isBlank() -> s["account.error.username_required"]
+            mode == AccountMode.CREATE && !USERNAME_PATTERN.matches(cleanUsername) ->
+                s["account.error.username_invalid"]
             else -> null
         }
         passwordError = when {
@@ -377,12 +374,18 @@ private fun SignedOutView(
                 s.format("account.error.password_too_short", minPasswordLength)
             else -> null
         }
+        confirmError = when {
+            mode != AccountMode.CREATE -> null
+            confirmPassword.isEmpty() -> s["account.error.password_confirm_required"]
+            confirmPassword != password -> s["account.error.password_mismatch"]
+            else -> null
+        }
         captchaError = if (needsCaptcha && captchaAnswer.isBlank()) {
             s["account.error.captcha_answer_required"]
         } else {
             null
         }
-        if (emailError != null || passwordError != null || captchaError != null) return
+        if (usernameError != null || passwordError != null || confirmError != null || captchaError != null) return
         if (mode == AccountMode.CREATE) {
             val id = activeCaptchaId
             if (id.isNullOrBlank()) {
@@ -390,15 +393,14 @@ private fun SignedOutView(
                 return
             }
             vm.accountRegister(
-                email = cleanEmail,
+                username = cleanUsername,
                 password = password,
                 captchaId = id,
                 captchaAnswer = captchaAnswer.trim(),
-                displayName = displayName.trim().takeIf { it.isNotEmpty() },
             )
         } else {
             vm.accountLogin(
-                email = cleanEmail,
+                identifier = cleanUsername,
                 password = password,
                 captchaId = if (stateCaptcha != null) activeCaptchaId else null,
                 captchaAnswer = if (stateCaptcha != null) captchaAnswer.trim() else null,
@@ -466,10 +468,10 @@ private fun SignedOutView(
                 text = s["account.continue_google"],
                 onClick = vm::startAccountDeviceFlow,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !loading,
+                enabled = !loading && googleEnabled,
             )
             Text(
-                text = s["account.google_hint"],
+                text = s[if (googleEnabled) "account.google_hint" else "account.google_disabled_hint"],
                 style = MuifyType.Caption,
                 color = MuifyColors.TextSecondary,
                 textAlign = TextAlign.Center,
@@ -490,37 +492,30 @@ private fun SignedOutView(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (mode == AccountMode.CREATE) {
-                    MuifyTextField(
-                        value = displayName,
-                        onValueChange = { displayName = it },
-                        placeholder = s["account.field.display_name"],
-                        enabled = !loading,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Text,
-                            imeAction = ImeAction.Next,
-                        ),
-                    )
-                }
                 MuifyTextField(
-                    value = email,
+                    value = username,
                     onValueChange = {
-                        email = it
-                        if (emailError != null) emailError = null
+                        username = it
+                        if (usernameError != null) usernameError = null
                     },
-                    placeholder = s["account.field.email"],
+                    placeholder = if (mode == AccountMode.CREATE) {
+                        s["account.field.username"]
+                    } else {
+                        s["account.field.username_or_email"]
+                    },
                     enabled = !loading,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
+                        keyboardType = KeyboardType.Text,
                         imeAction = ImeAction.Next,
                     ),
                 )
-                FieldError(emailError)
+                FieldError(usernameError)
                 MuifyTextField(
                     value = password,
                     onValueChange = {
                         password = it
                         if (passwordError != null) passwordError = null
+                        if (confirmError != null) confirmError = null
                     },
                     placeholder = if (mode == AccountMode.CREATE) {
                         s.format("account.field.password_min", minPasswordLength)
@@ -530,9 +525,8 @@ private fun SignedOutView(
                     enabled = !loading,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
-                        imeAction = if (needsCaptcha) ImeAction.Next else ImeAction.Done,
+                        imeAction = ImeAction.Next,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
                     visualTransformation = if (showPassword) {
                         VisualTransformation.None
                     } else {
@@ -547,6 +541,28 @@ private fun SignedOutView(
                     },
                 )
                 FieldError(passwordError)
+                if (mode == AccountMode.CREATE) {
+                    MuifyTextField(
+                        value = confirmPassword,
+                        onValueChange = {
+                            confirmPassword = it
+                            if (confirmError != null) confirmError = null
+                        },
+                        placeholder = s["account.field.password_confirm"],
+                        enabled = !loading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = if (needsCaptcha) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        visualTransformation = if (showPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                    )
+                    FieldError(confirmError)
+                }
 
                 if (needsCaptcha) {
                     CaptchaBlock(
@@ -850,110 +866,6 @@ private fun formatUserCode(code: String): String {
     if (clean.length <= 4) return clean
     val mid = (clean.length + 1) / 2
     return "${clean.substring(0, mid)}-${clean.substring(mid)}"
-}
-
-@Composable
-private fun ServerSettingsCard(
-    vm: MuifyViewModel,
-    currentBaseUrl: String,
-    loading: Boolean,
-) {
-    val s = LocalStrings.current
-    val notice by vm.accountNotice.collectAsStateWithLifecycle()
-    var expanded by remember { mutableStateOf(false) }
-    var urlInput by remember(currentBaseUrl) { mutableStateOf(currentBaseUrl) }
-    var serverError by remember { mutableStateOf<String?>(null) }
-
-    if (!expanded) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            MuifyTextButton(
-                text = s["account.server.settings"],
-                onClick = {
-                    urlInput = currentBaseUrl
-                    serverError = null
-                    expanded = true
-                },
-                enabled = !loading,
-            )
-        }
-        return
-    }
-    SettingsSectionLabel(s["account.server.section"])
-    SettingsCard {
-        Text(
-            text = s["account.server.title"],
-            style = MuifyType.RowTitle,
-            color = MuifyColors.TextPrimary,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = s["account.server.description"],
-            style = MuifyType.Caption,
-            color = MuifyColors.TextSecondary,
-        )
-        Spacer(Modifier.height(10.dp))
-        MuifyTextField(
-            value = urlInput,
-            onValueChange = {
-                urlInput = it
-                serverError = null
-            },
-            placeholder = "https://cloud.example.com",
-            enabled = !loading,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    if (vm.saveAccountServerUrl(urlInput)) {
-                        expanded = false
-                    } else {
-                        serverError = vm.accountNotice.value ?: s["account.server.invalid_url_short"]
-                    }
-                },
-            ),
-        )
-        val error = serverError ?: notice?.takeIf { isServerUrlNotice(it) }
-        if (!error.isNullOrBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = error,
-                style = MuifyType.Caption,
-                color = MuifyColors.Error,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MuifyPillButton(
-                text = s["account.server.save"],
-                onClick = {
-                    if (vm.saveAccountServerUrl(urlInput)) {
-                        expanded = false
-                    } else {
-                        serverError = vm.accountNotice.value ?: s["account.server.invalid_url_short"]
-                    }
-                },
-                enabled = !loading,
-            )
-            MuifyTextButton(
-                text = s["common.cancel"],
-                onClick = {
-                    expanded = false
-                    urlInput = currentBaseUrl
-                    serverError = null
-                },
-                enabled = !loading,
-            )
-        }
-    }
-}
-
-/** True when [text] is the localized server-URL notice emitted by AccountManager.setBaseUrl. */
-private fun isServerUrlNotice(text: String?): Boolean {
-    if (text == null) return false
-    return text == stringsFor(AppLanguage.FA)["account.error.server_url_invalid"] ||
-        text == stringsFor(AppLanguage.EN)["account.error.server_url_invalid"]
 }
 
 @Composable

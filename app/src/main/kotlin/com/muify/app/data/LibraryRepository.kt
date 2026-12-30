@@ -428,7 +428,7 @@ class LibraryRepository(
         val tokens = cloudTokens ?: return data
         val effective = tokens.effectiveToken.value
         val defaultBase = AccountDefaults.DEFAULT_BASE_URL
-        val effectiveBase = data.cloud.baseUrl.ifBlank { defaultBase }
+        val effectiveBase = defaultBase.ifBlank { data.cloud.baseUrl }
         if (data.cloud.token == effective && data.cloud.baseUrl == effectiveBase) return data
         return data.copy(cloud = data.cloud.copy(token = effective, baseUrl = effectiveBase))
     }

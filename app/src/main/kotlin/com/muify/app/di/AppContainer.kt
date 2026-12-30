@@ -130,12 +130,7 @@ class AppContainer(context: Context) {
         client = AccountClient(httpClient),
         tokens = cloudTokens,
         scope = appScope,
-        baseUrlProvider = {
-            repository.data.value.cloud.baseUrl.ifBlank { AccountDefaults.DEFAULT_BASE_URL }
-        },
-        saveBaseUrl = { url ->
-            repository.updateCloudState { it.copy(baseUrl = url) }
-        },
+        baseUrlProvider = { AccountDefaults.DEFAULT_BASE_URL },
         browser = AndroidBrowserLauncher(appContext),
         stringsProvider = stringsProvider,
     )
@@ -190,7 +185,7 @@ class AppContainer(context: Context) {
         repository.initialize()
         accountManager.onSessionChanged = { signedIn ->
             if (signedIn) {
-                val configured = repository.data.value.cloud.baseUrl.ifBlank { AccountDefaults.DEFAULT_BASE_URL }
+                val configured = AccountDefaults.DEFAULT_BASE_URL
                 if (CloudUrls.normalizeBaseUrl(configured) != null) {
                     cloudArchive.syncNow(trigger = "account")
                 }

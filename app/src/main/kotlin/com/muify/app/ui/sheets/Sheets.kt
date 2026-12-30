@@ -1244,15 +1244,18 @@ fun ProfileSheet(
     }
     val signedIn = accountState as? AccountState.SignedIn
     val identityTitle = signedIn?.let { state ->
+        val username = state.username.ifBlank { state.user.username }.trim()
+        val handle = if (username.isNotBlank()) "@$username" else state.email.ifBlank { state.user.email }.trim()
         state.user.effectiveDisplayName.ifBlank {
-            state.email.ifBlank { state.user.email }.ifBlank { strings["sheet.profile.cloud_account"] }
+            handle.ifBlank { strings["sheet.profile.cloud_account"] }
         }
     } ?: strings["sheet.profile.local_listener"]
     val identitySubtitle = when {
         signedIn == null -> strings["sheet.profile.local_subtitle"]
         else -> buildString {
-            val email = signedIn.email.ifBlank { signedIn.user.email }
-            if (email.isNotBlank() && email != identityTitle) append(email)
+            val username = signedIn.username.ifBlank { signedIn.user.username }.trim()
+            val handle = if (username.isNotBlank()) "@$username" else signedIn.email.ifBlank { signedIn.user.email }.trim()
+            if (handle.isNotBlank() && handle != identityTitle) append(handle)
             if (isNotEmpty()) append(" · ")
             append(
                 strings.format(
