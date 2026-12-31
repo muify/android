@@ -132,6 +132,7 @@ class CloudArchiveManager(
     // Artist names from search/library additions, posted as one debounced /v1/import/spotify batch.
     private val queueLock = Any()
     private val pendingQueueArtists = LinkedHashSet<String>()
+    private val discoveredSearchArtists = HashSet<String>()
     private var queueJob: Job? = null
 
     // Automatic sync is intentionally light: one quiet sync on startup and one on returning to the
@@ -1352,6 +1353,35 @@ class CloudArchiveManager(
     // ---------------------------------------------------------------------------------------------
     // Sync pipeline
     // ---------------------------------------------------------------------------------------------
+
+    /** Queues newly discovered search artists for top-priority metadata fill (once per session). */
+    fun queueSearchDiscoveryArtists(names: Collection<String>) {
+        val token = activeTokenOrNull() ?: return
+        val baseUrl = publicBaseUrl()
+        val batch = synchronized(queueLock) {
+            val fresh = mutableListOf<String>()
+            for (raw in names) {
+                val clean = raw.trim()
+                val key = clean.lowercase()
+                if (clean.isEmpty() || !discoveredSearchArtists.add(key)) continue
+                fresh.add(clean)
+                if (fresh.size >= 5) break
+            }
+            fresh
+        }
+        if (batch.isEmpty()) return
+        scope.launch {
+            try {
+                withContext(io) {
+                    client.discoverArtists(baseUrl, token, batch)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Silent background enrichment: never disturb the user with search queue errors.
+            }
+        }
+    }
 
     /** Queues the artists of [tracks] in the cloud provider archive queue. */
     fun queueArtistsForTracks(tracks: Collection<Track>) {

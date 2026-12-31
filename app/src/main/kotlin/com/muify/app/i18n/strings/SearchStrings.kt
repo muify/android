@@ -12,6 +12,10 @@ internal val searchStrings: Map<String, Pair<String, String>> = mapOf(
     // Playback context label for local results
     "search.context_name" to l10n("نتایج جستجو", "Search results"),
 
+    // Unified loading / error
+    "search.loading" to l10n("در حال جستجو…", "Searching…"),
+    "search.error" to l10n("جستجو موقتاً در دسترس نیست. دوباره تلاش کنید.", "Search is temporarily unavailable. Try again."),
+
     // Search field
     "search.hint" to l10n("چه چیزی می‌خواهید پخش کنید؟", "What do you want to play?"),
     "search.clear" to l10n("پاک کردن جستجو", "Clear search"),

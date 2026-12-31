@@ -1331,6 +1331,9 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     suspend fun importCloudTrack(artistId: String, trackId: String): String? =
         container.cloudArchive.importCloudTrack(artistId, trackId)
 
+    fun queueSearchDiscoveryArtists(names: Collection<String>) =
+        container.cloudArchive.queueSearchDiscoveryArtists(names)
+
     fun albumNeedsTracklist(albumId: String): Boolean = container.catalog.albumNeedsTracklist(albumId)
 
     suspend fun ensureAlbumTracklist(albumId: String, force: Boolean = false): String? =

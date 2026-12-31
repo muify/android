@@ -317,6 +317,8 @@ data class CloudSearchArtistDto(
     val bio: String? = null,
     val albumCount: Int = 0,
     val trackCount: Int = 0,
+    val inArchive: Boolean = true,
+    val externalIds: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -331,6 +333,8 @@ data class CloudSearchAlbumDto(
     val coverUrl: String? = null,
     val trackCount: Int = 0,
     val genres: List<String> = emptyList(),
+    val inArchive: Boolean = true,
+    val externalIds: Map<String, String> = emptyMap(),
 ) {
     val resolvedId: String get() = id.ifBlank { rawId }
 }
@@ -342,6 +346,7 @@ data class CloudSearchTrackDto(
     val artistId: String? = null,
     val albumId: String? = null,
     val albumTitle: String? = null,
+    val coverUrl: String? = null,
     val title: String = "",
     val artists: List<String> = emptyList(),
     @Serializable(with = FlexibleLongSerializer::class)
@@ -350,10 +355,17 @@ data class CloudSearchTrackDto(
     val discNumber: Int = 1,
     val isrc: String? = null,
     val audio: CloudTrackAudioDto? = null,
+    val inArchive: Boolean = true,
+    val externalIds: Map<String, String> = emptyMap(),
 ) {
     val resolvedId: String get() = id.ifBlank { rawId }
     val audioAvailable: Boolean get() = audio?.available == true
 }
+
+@Serializable
+private data class SearchDiscoverRequestDto(
+    val artists: List<String>,
+)
 
 @Serializable
 data class CloudSearchResponseDto(
@@ -552,6 +564,39 @@ class CloudArchiveClient(
             .get()
             .build()
         return requestJson(request, CloudSearchResponseDto.serializer())
+    }
+
+    /**
+     * `POST /v1/search/discover` — queues search-discovered missing artists with
+     * highest priority. Falls back to `importSpotify` on older servers (404/405).
+     */
+    suspend fun discoverArtists(
+        baseUrl: String,
+        token: String,
+        names: List<String>,
+    ): Boolean {
+        val cleaned = names.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5)
+        if (cleaned.isEmpty()) return false
+        val url = buildUrl(baseUrl, listOf("v1", "search", "discover"))
+        val payload = json.encodeToString(
+            SearchDiscoverRequestDto.serializer(),
+            SearchDiscoverRequestDto(artists = cleaned),
+        )
+        val request = requestBuilder(url, token)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return try {
+            val raw = executeRaw(request)
+            if (raw.code !in 200..299) throw errorFrom(raw.code, raw.body)
+            true
+        } catch (error: CloudApiException) {
+            if (error.statusCode == 404 || error.statusCode == 405) {
+                importSpotify(baseUrl, token, playlist = cleaned, requested = true)
+                true
+            } else {
+                throw error
+            }
+        }
     }
 
     /** `GET /v1/artists/{artistId}` — public artist profile and albums metadata. */

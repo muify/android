@@ -94,6 +94,7 @@ import com.muify.app.cloud.CloudSearchTrackDto
 import com.muify.app.provider.CatalogAlbum
 import com.muify.app.provider.CatalogArtist
 import com.muify.app.provider.CatalogSearchResult
+import com.muify.app.provider.CatalogTrack
 import com.muify.app.provider.CatalogTrackHit
 import com.muify.app.source.ArchiveSearchItem
 import com.muify.app.ui.LocalOverlays
@@ -438,55 +439,6 @@ fun SearchScreen(
         recordActiveQuery()
         onOpenArchive(item.identifier)
     }
-    val openCloudArtist: (CloudSearchArtistDto) -> Unit = { artist ->
-        recordActiveQuery()
-        if (catalogOpening == null && artist.id.isNotBlank()) {
-            catalogOpening = "cloud-artist:${artist.id}"
-            scope.launch {
-                val id = runCatching { vm.importCloudArtist(artist.id) }.getOrNull()
-                catalogOpening = null
-                if (id != null) {
-                    onOpenArtist(id)
-                } else {
-                    vm.showMessage(strings["search.cloud_artist_error"])
-                }
-            }
-        }
-    }
-    val openCloudAlbum: (CloudSearchAlbumDto) -> Unit = { album ->
-        recordActiveQuery()
-        val artistId = album.artistId
-        val albumId = album.resolvedId
-        if (catalogOpening == null && !artistId.isNullOrBlank() && albumId.isNotBlank()) {
-            catalogOpening = "cloud-album:$albumId"
-            scope.launch {
-                val id = runCatching { vm.importCloudAlbum(artistId, albumId) }.getOrNull()
-                catalogOpening = null
-                if (id != null) {
-                    onOpenAlbum(id)
-                } else {
-                    vm.showMessage(strings["search.cloud_album_error"])
-                }
-            }
-        }
-    }
-    val openCloudTrack: (CloudSearchTrackDto) -> Unit = { hit ->
-        recordActiveQuery()
-        val artistId = hit.artistId
-        val trackId = hit.resolvedId
-        if (catalogOpening == null && !artistId.isNullOrBlank() && trackId.isNotBlank()) {
-            catalogOpening = "cloud-track:$trackId"
-            scope.launch {
-                val id = runCatching { vm.importCloudTrack(artistId, trackId) }.getOrNull()
-                catalogOpening = null
-                if (id != null) {
-                    vm.library.value.track(id)?.let { track -> vm.downloadTrackForOffline(track) }
-                } else {
-                    vm.showMessage(strings["search.cloud_track_error"])
-                }
-            }
-        }
-    }
     val openCatalogAlbum: (CatalogAlbum) -> Unit = { album ->
         recordActiveQuery()
         if (catalogOpening == null) {
@@ -528,6 +480,131 @@ fun SearchScreen(
                     vm.library.value.track(id)?.let { track -> vm.downloadTrackForOffline(track) }
                 } else {
                     vm.showMessage(strings["search.catalog_track_error"])
+                }
+            }
+        }
+    }
+    val openCloudArtist: (CloudSearchArtistDto) -> Unit = openCloudArtist@{ artist ->
+        recordActiveQuery()
+        if (!artist.inArchive) {
+            val ext = artist.externalIds
+            val providerId = when {
+                !ext["deezer"].isNullOrBlank() -> "deezer"
+                !ext["itunes"].isNullOrBlank() -> "itunes"
+                !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
+                else -> "deezer"
+            }
+            openCatalogArtist(
+                CatalogArtist(
+                    providerId = providerId,
+                    providerItemId = ext[providerId],
+                    name = artist.name,
+                    imageUrl = artist.imageUrl,
+                ),
+            )
+            return@openCloudArtist
+        }
+        if (catalogOpening == null && artist.id.isNotBlank()) {
+            catalogOpening = "cloud-artist:${artist.id}"
+            scope.launch {
+                val id = runCatching { vm.importCloudArtist(artist.id) }.getOrNull()
+                catalogOpening = null
+                if (id != null) {
+                    onOpenArtist(id)
+                } else {
+                    vm.showMessage(strings["search.cloud_artist_error"])
+                }
+            }
+        }
+    }
+    val openCloudAlbum: (CloudSearchAlbumDto) -> Unit = openCloudAlbum@{ album ->
+        recordActiveQuery()
+        if (!album.inArchive) {
+            val iaId = album.externalIds["archive"]
+            if (!iaId.isNullOrBlank() && album.externalIds["deezer"].isNullOrBlank() && album.externalIds["itunes"].isNullOrBlank()) {
+                onOpenArchive(iaId)
+                return@openCloudAlbum
+            }
+            val ext = album.externalIds
+            val providerId = when {
+                !ext["deezer"].isNullOrBlank() -> "deezer"
+                !ext["itunes"].isNullOrBlank() -> "itunes"
+                !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
+                else -> "deezer"
+            }
+            openCatalogAlbum(
+                CatalogAlbum(
+                    providerId = providerId,
+                    providerItemId = ext[providerId],
+                    title = album.title,
+                    artistName = album.artistName,
+                    year = album.year,
+                    albumType = album.albumType,
+                    coverUrl = album.coverUrl,
+                    trackCount = album.trackCount.takeIf { it > 0 },
+                    genres = album.genres,
+                    externalIds = ext,
+                ),
+            )
+            return@openCloudAlbum
+        }
+        val artistId = album.artistId
+        val albumId = album.resolvedId
+        if (catalogOpening == null && !artistId.isNullOrBlank() && albumId.isNotBlank()) {
+            catalogOpening = "cloud-album:$albumId"
+            scope.launch {
+                val id = runCatching { vm.importCloudAlbum(artistId, albumId) }.getOrNull()
+                catalogOpening = null
+                if (id != null) {
+                    onOpenAlbum(id)
+                } else {
+                    vm.showMessage(strings["search.cloud_album_error"])
+                }
+            }
+        }
+    }
+    val openCloudTrack: (CloudSearchTrackDto) -> Unit = openCloudTrack@{ hit ->
+        recordActiveQuery()
+        if (!hit.inArchive) {
+            val ext = hit.externalIds
+            val providerId = when {
+                !ext["deezer"].isNullOrBlank() -> "deezer"
+                !ext["itunes"].isNullOrBlank() -> "itunes"
+                !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
+                else -> "deezer"
+            }
+            val providerItemId = ext[providerId]
+            openCatalogTrack(
+                CatalogTrackHit(
+                    providerId = providerId,
+                    track = CatalogTrack(
+                        title = hit.title,
+                        artists = hit.artists,
+                        durationMs = hit.durationMs,
+                        trackNumber = hit.trackNumber,
+                        discNumber = hit.discNumber,
+                        isrc = hit.isrc,
+                        mbid = ext["musicbrainz"],
+                        providerId = providerItemId,
+                    ),
+                    albumTitle = hit.albumTitle.orEmpty(),
+                    albumArtist = hit.artists.firstOrNull().orEmpty(),
+                    albumCoverUrl = hit.coverUrl,
+                ),
+            )
+            return@openCloudTrack
+        }
+        val artistId = hit.artistId
+        val trackId = hit.resolvedId
+        if (catalogOpening == null && !artistId.isNullOrBlank() && trackId.isNotBlank()) {
+            catalogOpening = "cloud-track:$trackId"
+            scope.launch {
+                val id = runCatching { vm.importCloudTrack(artistId, trackId) }.getOrNull()
+                catalogOpening = null
+                if (id != null) {
+                    vm.library.value.track(id)?.let { track -> vm.downloadTrackForOffline(track) }
+                } else {
+                    vm.showMessage(strings["search.cloud_track_error"])
                 }
             }
         }
@@ -666,6 +743,7 @@ fun SearchScreen(
                     catalogStateHolder.value = CatalogUiState.Loading
                     retryKey += 1
                 },
+                onDiscoverMissingArtists = { names -> vm.queueSearchDiscoveryArtists(names) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -954,75 +1032,69 @@ private fun SearchResultsContent(
     onRetryArchive: () -> Unit,
     onRetryCloud: () -> Unit,
     onRetryCatalog: () -> Unit,
+    onDiscoverMissingArtists: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val cloudResult = (cloudSearchState as? CloudSearchUiState.Success)?.result
-    val cloudAlbums = remember(cloudResult, library.albumProfiles) {
-        cloudResult?.albums.orEmpty().filterNot { album ->
-            val aid = album.resolvedId
-            library.albumProfiles.values.any { it.cloudAlbumId == aid }
-        }
-    }
-    val cloudArtists = remember(cloudResult, library.artistProfiles) {
-        cloudResult?.artists.orEmpty().filterNot { artist ->
-            library.artistProfiles.values.any { it.cloudArtistId == artist.id }
-        }
-    }
-    val cloudTracks = remember(cloudResult, library.tracks) {
-        cloudResult?.tracks.orEmpty().filterNot { track ->
-            val tid = track.resolvedId
-            library.tracks.any { it.cloudTrackId == tid }
-        }
-    }
-    val cloudLoading = cloudSearchState is CloudSearchUiState.Loading
     val catalogResult = (catalogState as? CatalogUiState.Success)?.result
-    val catalogAlbums = remember(catalogResult, library.albums) {
-        catalogResult?.albums.orEmpty().filterNot { album ->
-            val primary = album.artistName.substringBefore(',').trim().ifBlank { album.artistName }
-            val id = AlbumIdentity.canonicalId(album.title, primary)
-            library.albums.any { it.id == id }
+    val archiveItems = (archiveState as? ArchiveUiState.Success)?.items.orEmpty()
+
+    val merged = remember(query, results, cloudResult, catalogResult, archiveItems) {
+        UnifiedSearchMerger.merge(
+            query = query,
+            local = results,
+            cloud = cloudResult,
+            catalog = catalogResult,
+            archive = archiveItems,
+        )
+    }
+
+    LaunchedEffect(merged.missingArchiveArtists) {
+        if (merged.missingArchiveArtists.isNotEmpty()) {
+            onDiscoverMissingArtists(merged.missingArchiveArtists)
         }
     }
-    val catalogArtists = remember(catalogResult, library.artists, library.artistProfiles) {
-        catalogResult?.artists.orEmpty().filterNot { artist ->
-            val id = stableId("ar", artist.name.trim().lowercase(Locale.ROOT))
-            library.artists.any { it.id == id } || library.artistProfiles.containsKey(id)
+
+    val anyRemoteLoading =
+        cloudSearchState is CloudSearchUiState.Loading ||
+            catalogState is CatalogUiState.Loading ||
+            archiveState is ArchiveUiState.Loading
+    val allRemoteFailed =
+        !anyRemoteLoading &&
+            cloudSearchState is CloudSearchUiState.Error &&
+            catalogState is CatalogUiState.Error &&
+            archiveState is ArchiveUiState.Error
+
+    val openUnifiedTrack: (UnifiedTrackItem) -> Unit = { item ->
+        when (item) {
+            is UnifiedTrackItem.Local -> onOpenTrack(item.track)
+            is UnifiedTrackItem.Cloud -> onOpenCloudTrack(item.track)
+            is UnifiedTrackItem.Catalog -> onOpenCatalogTrack(item.hit)
         }
     }
-    val catalogTracks = remember(catalogResult, library.tracks) {
-        catalogResult?.tracks.orEmpty().filterNot { hit ->
-            val title = AlbumIdentity.normalize(hit.track.title)
-            val artist = AlbumIdentity.normalize(hit.track.artists.firstOrNull() ?: hit.albumArtist)
-            library.tracks.any { track ->
-                AlbumIdentity.normalize(track.title) == title &&
-                    AlbumIdentity.normalize(track.artists.firstOrNull()?.name) == artist
-            }
+    val openUnifiedArtist: (UnifiedArtistItem) -> Unit = { item ->
+        when (item) {
+            is UnifiedArtistItem.Local -> onOpenArtist(item.artist)
+            is UnifiedArtistItem.Cloud -> onOpenCloudArtist(item.artist)
+            is UnifiedArtistItem.Catalog -> onOpenCatalogArtist(item.artist)
         }
     }
-    val catalogLoading = catalogState is CatalogUiState.Loading
-    if (filter != FILTER_ALL) {
+    val openUnifiedAlbum: (UnifiedAlbumItem) -> Unit = { item ->
+        when (item) {
+            is UnifiedAlbumItem.Local -> onOpenAlbum(item.album)
+            is UnifiedAlbumItem.Cloud -> onOpenCloudAlbum(item.album)
+            is UnifiedAlbumItem.Catalog -> onOpenCatalogAlbum(item.album)
+            is UnifiedAlbumItem.Archive -> onOpenArchiveItem(item.item)
+        }
+    }
+
+    if (filter != FILTER_ALL && !anyRemoteLoading) {
         val missingMessage = when (filter) {
-            FILTER_SONGS -> if (results.tracks.isEmpty() && cloudTracks.isEmpty() && catalogTracks.isEmpty() && !cloudLoading && !catalogLoading) {
-                strings["search.no_results.songs"]
-            } else {
-                null
-            }
-            FILTER_ARTISTS -> if (results.artists.isEmpty() && cloudArtists.isEmpty() && catalogArtists.isEmpty() && !cloudLoading && !catalogLoading) {
-                strings["search.no_results.artists"]
-            } else {
-                null
-            }
-            FILTER_ALBUMS -> if (results.albums.isEmpty() && cloudAlbums.isEmpty() && catalogAlbums.isEmpty() && !cloudLoading && !catalogLoading) {
-                strings["search.no_results.albums"]
-            } else {
-                null
-            }
-            FILTER_PLAYLISTS -> if (results.playlists.isEmpty()) {
-                strings["search.no_results.playlists"]
-            } else {
-                null
-            }
+            FILTER_SONGS -> if (merged.tracks.isEmpty()) strings["search.no_results.songs"] else null
+            FILTER_ARTISTS -> if (merged.artists.isEmpty()) strings["search.no_results.artists"] else null
+            FILTER_ALBUMS -> if (merged.albums.isEmpty()) strings["search.no_results.albums"] else null
+            FILTER_PLAYLISTS -> if (merged.playlists.isEmpty()) strings["search.no_results.playlists"] else null
             else -> null
         }
         if (missingMessage != null) {
@@ -1041,76 +1113,224 @@ private fun SearchResultsContent(
         }
     }
 
-    val archiveReadyEmpty = when (val archive = archiveState) {
-        ArchiveUiState.Idle -> true
-        is ArchiveUiState.Success -> archive.items.isEmpty()
-        else -> false
-    }
-    val cloudReadyEmpty = when (cloudSearchState) {
-        CloudSearchUiState.Idle -> true
-        is CloudSearchUiState.Success -> cloudAlbums.isEmpty() && cloudArtists.isEmpty() && cloudTracks.isEmpty()
-        else -> false
-    }
-    val catalogReadyEmpty = when (catalogState) {
-        CatalogUiState.Idle -> true
-        is CatalogUiState.Success -> catalogAlbums.isEmpty() && catalogArtists.isEmpty() && catalogTracks.isEmpty()
-        else -> false
-    }
-    val showEmptyState = filter == FILTER_ALL && results.isEmpty && archiveReadyEmpty && cloudReadyEmpty && catalogReadyEmpty
+    val showEmptyState = filter == FILTER_ALL && merged.isEmpty && !anyRemoteLoading
 
     LazyColumn(
         modifier = modifier,
         state = listState,
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        val top = results.topResult
+        if (anyRemoteLoading || catalogOpening != null) {
+            item(key = "unified-status") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Gutter, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = MuifyColors.Green,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = if (catalogOpening != null) strings["search.catalog.opening"] else strings["search.loading"],
+                        style = MuifyType.BodySmall,
+                        color = MuifyColors.TextSecondary,
+                    )
+                }
+            }
+        }
+
+        val top = merged.topResult
         if (filter == FILTER_ALL && top != null) {
-            topResultSection(
-                top = top,
-                library = library,
-                isPlaying = topPlayFabPlaying,
-                onClick = { onTopResultClick(top) },
-                onPlayClick = onTopPlayFabClick,
-                strings = strings,
-            )
+            item(key = "top-result-header") {
+                SectionHeader(
+                    title = strings["search.section.top_result"],
+                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                )
+            }
+            item(key = "top-result-card") {
+                UnifiedTopResultCard(
+                    top = top,
+                    library = library,
+                    isPlaying = topPlayFabPlaying && results.topResult != null && topIsLocal(top),
+                    onClick = {
+                        when (top) {
+                            is UnifiedTopItem.TrackTop -> openUnifiedTrack(top.item)
+                            is UnifiedTopItem.ArtistTop -> openUnifiedArtist(top.item)
+                            is UnifiedTopItem.AlbumTop -> openUnifiedAlbum(top.item)
+                            is UnifiedTopItem.PlaylistTop -> onOpenPlaylist(top.playlist)
+                        }
+                    },
+                    onPlayClick = {
+                        val localTop = results.topResult
+                        if (localTop != null && topIsLocal(top)) {
+                            onTopPlayFabClick()
+                        } else {
+                            when (top) {
+                                is UnifiedTopItem.TrackTop -> openUnifiedTrack(top.item)
+                                is UnifiedTopItem.ArtistTop -> openUnifiedArtist(top.item)
+                                is UnifiedTopItem.AlbumTop -> openUnifiedAlbum(top.item)
+                                is UnifiedTopItem.PlaylistTop -> onOpenPlaylist(top.playlist)
+                            }
+                        }
+                    },
+                )
+            }
         }
 
-        if ((filter == FILTER_ALL || filter == FILTER_SONGS) && results.tracks.isNotEmpty()) {
-            songsSection(
-                tracks = results.tracks,
-                currentTrackId = currentTrackId,
-                playerIsPlaying = playerIsPlaying,
-                downloadsByTrack = downloadsByTrack,
-                smartByTrack = smartByTrack,
-                cloudStateFor = cloudStateFor,
-                cloudProgressFor = cloudProgressFor,
-                cloudRequestFor = cloudRequestFor,
-                onOpenTrack = onOpenTrack,
-                onTrackMenu = onTrackMenu,
-                onDownloadTrack = onDownloadTrack,
-                strings = strings,
-            )
+        val showSongs = (filter == FILTER_ALL || filter == FILTER_SONGS) && merged.tracks.isNotEmpty()
+        if (showSongs) {
+            item(key = "songs-header") {
+                SectionHeader(
+                    title = strings["search.filter.songs"],
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+            }
+            val songSlice = if (filter == FILTER_ALL) merged.tracks.take(MAX_SONG_ROWS) else merged.tracks
+            itemsIndexed(
+                items = songSlice,
+                key = { index, item -> "usong:$index:${item.key}" },
+            ) { _, item ->
+                when (item) {
+                    is UnifiedTrackItem.Local -> {
+                        val track = item.track
+                        val display = if (track.coverUrl.isNullOrBlank() && !item.coverUrl.isNullOrBlank()) {
+                            track.copy(coverUrl = item.coverUrl)
+                        } else {
+                            track
+                        }
+                        val isCurrent = currentTrackId == track.id
+                        MuifyTrackRow(
+                            track = display,
+                            onClick = { onOpenTrack(track) },
+                            onMoreClick = { onTrackMenu(track) },
+                            onDownloadClick = { onDownloadTrack(track) },
+                            onLongClick = { onTrackMenu(track) },
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && playerIsPlaying,
+                            download = downloadsByTrack[track.id],
+                            smartDownload = smartByTrack[track.id],
+                            cloudState = cloudStateFor(track),
+                            cloudProgress = cloudProgressFor(track),
+                            cloudRequest = cloudRequestFor(track),
+                        )
+                    }
+                    is UnifiedTrackItem.Cloud -> {
+                        val hit = item.track
+                        val display = remember(hit, item.coverUrl) { hit.toDisplayTrack(item.coverUrl) }
+                        MuifyTrackRow(
+                            track = display,
+                            onClick = { onOpenCloudTrack(hit) },
+                            onMoreClick = { onOpenCloudTrack(hit) },
+                            onLongClick = { onOpenCloudTrack(hit) },
+                        )
+                    }
+                    is UnifiedTrackItem.Catalog -> {
+                        val hit = item.hit
+                        val display = remember(hit, item.coverUrl) {
+                            hit.toDisplayTrack().let { t ->
+                                if (t.coverUrl.isNullOrBlank() && !item.coverUrl.isNullOrBlank()) t.copy(coverUrl = item.coverUrl) else t
+                            }
+                        }
+                        MuifyTrackRow(
+                            track = display,
+                            onClick = { onOpenCatalogTrack(hit) },
+                            onMoreClick = { onOpenCatalogAlbumFromHit(hit) },
+                            onLongClick = { onOpenCatalogAlbumFromHit(hit) },
+                        )
+                    }
+                }
+            }
         }
 
-        if ((filter == FILTER_ALL || filter == FILTER_ARTISTS) && results.artists.isNotEmpty()) {
-            artistsSection(
-                artists = results.artists,
-                onOpenArtist = onOpenArtist,
-                strings = strings,
-            )
+        val showArtists = (filter == FILTER_ALL || filter == FILTER_ARTISTS) && merged.artists.isNotEmpty()
+        if (showArtists) {
+            item(key = "artists-header") {
+                SectionHeader(
+                    title = strings["search.filter.artists"],
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+            }
+            if (filter == FILTER_ALL) {
+                item(key = "artists-shelf") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
+                    ) {
+                        items(merged.artists, key = { it.key }) { item ->
+                            UnifiedArtistCard(item = item, size = ShelfCardSize, onClick = { openUnifiedArtist(item) }, strings = strings)
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    items = merged.artists.chunked(2),
+                    key = { _, row -> "artist-row:${row.first().key}" },
+                ) { _, row ->
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = Gutter, end = Gutter, bottom = 12.dp),
+                    ) {
+                        val cardSize = minOf(ArchiveCardSize, (maxWidth - ShelfGap) / 2)
+                        Row(horizontalArrangement = Arrangement.spacedBy(ShelfGap)) {
+                            row.forEach { item ->
+                                UnifiedArtistCard(item = item, size = cardSize, onClick = { openUnifiedArtist(item) }, strings = strings)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        if ((filter == FILTER_ALL || filter == FILTER_ALBUMS) && results.albums.isNotEmpty()) {
-            albumsSection(
-                albums = results.albums,
-                onOpenAlbum = onOpenAlbum,
-                strings = strings,
-            )
+        val showAlbums = (filter == FILTER_ALL || filter == FILTER_ALBUMS) && merged.albums.isNotEmpty()
+        if (showAlbums) {
+            item(key = "albums-header") {
+                SectionHeader(
+                    title = strings["search.filter.albums"],
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+            }
+            if (filter == FILTER_ALL) {
+                item(key = "albums-shelf") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
+                    ) {
+                        items(merged.albums, key = { it.key }) { item ->
+                            UnifiedAlbumCard(item = item, size = ShelfCardSize, onClick = { openUnifiedAlbum(item) }, strings = strings)
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    items = merged.albums.chunked(2),
+                    key = { _, row -> "album-row:${row.first().key}" },
+                ) { _, row ->
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = Gutter, end = Gutter, bottom = 12.dp),
+                    ) {
+                        val cardSize = minOf(ArchiveCardSize, (maxWidth - ShelfGap) / 2)
+                        Row(horizontalArrangement = Arrangement.spacedBy(ShelfGap)) {
+                            row.forEach { item ->
+                                UnifiedAlbumCard(item = item, size = cardSize, onClick = { openUnifiedAlbum(item) }, strings = strings)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        if ((filter == FILTER_ALL || filter == FILTER_PLAYLISTS) && results.playlists.isNotEmpty()) {
+        if ((filter == FILTER_ALL || filter == FILTER_PLAYLISTS) && merged.playlists.isNotEmpty()) {
             playlistsSection(
-                playlists = results.playlists,
+                playlists = merged.playlists,
                 library = library,
                 onOpenPlaylist = onOpenPlaylist,
                 onPlaylistMenu = onPlaylistMenu,
@@ -1118,209 +1338,138 @@ private fun SearchResultsContent(
             )
         }
 
-        if (filter == FILTER_ALL || filter == FILTER_SONGS || filter == FILTER_ARTISTS || filter == FILTER_ALBUMS) {
-            cloudArchiveSection(
-                cloudState = cloudSearchState,
-                cloudAlbums = cloudAlbums,
-                cloudArtists = cloudArtists,
-                cloudTracks = cloudTracks,
-                filter = filter,
-                catalogOpening = catalogOpening,
-                onOpenCloudAlbum = onOpenCloudAlbum,
-                onOpenCloudArtist = onOpenCloudArtist,
-                onOpenCloudTrack = onOpenCloudTrack,
-                onRetryCloud = onRetryCloud,
-                strings = strings,
-            )
-        }
-
-        if (filter == FILTER_ALL || filter == FILTER_SONGS || filter == FILTER_ARTISTS || filter == FILTER_ALBUMS) {
-            catalogSection(
-                catalogState = catalogState,
-                catalogAlbums = catalogAlbums,
-                catalogArtists = catalogArtists,
-                catalogTracks = catalogTracks,
-                filter = filter,
-                catalogOpening = catalogOpening,
-                onOpenCatalogAlbum = onOpenCatalogAlbum,
-                onOpenCatalogArtist = onOpenCatalogArtist,
-                onOpenCatalogTrack = onOpenCatalogTrack,
-                onOpenCatalogAlbumFromHit = onOpenCatalogAlbumFromHit,
-                onRetryCatalog = onRetryCatalog,
-                strings = strings,
-            )
-        }
-
-        if (filter == FILTER_ALL) {
-            archiveSection(
-                archiveState = archiveState,
-                onOpenArchiveItem = onOpenArchiveItem,
-                onRetryArchive = onRetryArchive,
-                strings = strings,
-            )
-        }
-
         if (showEmptyState) {
-            item(key = "empty-state") {
-                EmptyState(
-                    icon = Icons.Rounded.SearchOff,
-                    title = strings.format("search.empty.title", query),
-                    subtitle = strings["search.empty.subtitle"],
-                    modifier = Modifier.padding(top = 16.dp),
-                )
+            if (allRemoteFailed) {
+                item(key = "error-state") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Gutter, vertical = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MuifyColors.Warning,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = strings["search.error"],
+                            style = MuifyType.BodySmall,
+                            color = MuifyColors.TextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MuifyTextButton(
+                            text = strings["common.retry"],
+                            onClick = {
+                                onRetryCloud()
+                                onRetryCatalog()
+                                onRetryArchive()
+                            },
+                            color = MuifyColors.Green,
+                        )
+                    }
+                }
+            } else {
+                item(key = "empty-state") {
+                    EmptyState(
+                        icon = Icons.Rounded.SearchOff,
+                        title = strings.format("search.empty.title", query),
+                        subtitle = strings["search.empty.subtitle"],
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
             }
         }
     }
 }
 
-private fun LazyListScope.topResultSection(
-    top: SearchTopResult,
-    library: AppData,
-    isPlaying: Boolean,
+private fun topIsLocal(top: UnifiedTopItem): Boolean = when (top) {
+    is UnifiedTopItem.TrackTop -> top.item is UnifiedTrackItem.Local
+    is UnifiedTopItem.ArtistTop -> top.item is UnifiedArtistItem.Local
+    is UnifiedTopItem.AlbumTop -> top.item is UnifiedAlbumItem.Local
+    is UnifiedTopItem.PlaylistTop -> true
+}
+
+@Composable
+private fun UnifiedArtistCard(
+    item: UnifiedArtistItem,
+    size: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
-    onPlayClick: () -> Unit,
     strings: AppStrings,
 ) {
-    item(key = "top-result-header") {
-        SectionHeader(
-            title = strings["search.section.top_result"],
-            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
-        )
+    val name = when (item) {
+        is UnifiedArtistItem.Local -> item.artist.name
+        is UnifiedArtistItem.Cloud -> item.artist.name
+        is UnifiedArtistItem.Catalog -> item.artist.name
     }
-    item(key = "top-result-card") {
-        TopResultCard(
-            top = top,
-            library = library,
-            isPlaying = isPlaying,
-            onClick = onClick,
-            onPlayClick = onPlayClick,
-        )
-    }
+    val localPath = (item as? UnifiedArtistItem.Local)?.artist?.takeIf { it.coverIsLocal }?.coverUrl
+    val remoteUrl = if (localPath != null) null else item.imageUrl
+    CoverCard(
+        title = name,
+        subtitle = strings["common.artist"],
+        onClick = onClick,
+        size = size,
+        circularArt = true,
+        artwork = {
+            CoverArt(
+                coverUrl = remoteUrl,
+                localPath = localPath,
+                contentDescription = name,
+                modifier = Modifier.fillMaxSize(),
+                shape = CircleShape,
+                seed = item.key,
+                fallbackIcon = Icons.Rounded.Person,
+                iconSize = 40.dp,
+            )
+        },
+    )
 }
 
-private fun LazyListScope.songsSection(
-    tracks: List<Track>,
-    currentTrackId: String?,
-    playerIsPlaying: Boolean,
-    downloadsByTrack: Map<String, DownloadTask>,
-    smartByTrack: Map<String, SmartDownloadState>,
-    cloudStateFor: (Track) -> TrackCloudUiState,
-    cloudProgressFor: (Track) -> Float?,
-    cloudRequestFor: (Track) -> Boolean,
-    onOpenTrack: (Track) -> Unit,
-    onTrackMenu: (Track) -> Unit,
-    onDownloadTrack: (Track) -> Unit,
+@Composable
+private fun UnifiedAlbumCard(
+    item: UnifiedAlbumItem,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
     strings: AppStrings,
 ) {
-    item(key = "songs-header") {
-        SectionHeader(
-            title = strings["search.filter.songs"],
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-        )
+    val title = when (item) {
+        is UnifiedAlbumItem.Local -> item.album.title
+        is UnifiedAlbumItem.Cloud -> item.album.title
+        is UnifiedAlbumItem.Catalog -> item.album.title
+        is UnifiedAlbumItem.Archive -> item.item.title
     }
-    itemsIndexed(
-        items = tracks.take(MAX_SONG_ROWS),
-        key = { index, track -> "song:$index:${track.id}" },
-    ) { _, track ->
-        val isCurrent = currentTrackId == track.id
-        MuifyTrackRow(
-            track = track,
-            onClick = { onOpenTrack(track) },
-            onMoreClick = { onTrackMenu(track) },
-            onDownloadClick = { onDownloadTrack(track) },
-            onLongClick = { onTrackMenu(track) },
-            isCurrent = isCurrent,
-            isPlaying = isCurrent && playerIsPlaying,
-            download = downloadsByTrack[track.id],
-            smartDownload = smartByTrack[track.id],
-            cloudState = cloudStateFor(track),
-            cloudProgress = cloudProgressFor(track),
-            cloudRequest = cloudRequestFor(track),
-        )
+    val artist = when (item) {
+        is UnifiedAlbumItem.Local -> item.album.artistLine
+        is UnifiedAlbumItem.Cloud -> item.album.artistName
+        is UnifiedAlbumItem.Catalog -> item.album.artistName
+        is UnifiedAlbumItem.Archive -> item.item.creator
     }
-}
-
-private fun LazyListScope.artistsSection(
-    artists: List<Artist>,
-    onOpenArtist: (Artist) -> Unit,
-    strings: AppStrings,
-) {
-    item(key = "artists-header") {
-        SectionHeader(
-            title = strings["search.filter.artists"],
-            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-        )
-    }
-    item(key = "artists-shelf") {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = Gutter),
-            horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-        ) {
-            items(artists, key = { artist -> artist.id }) { artist ->
-                CoverCard(
-                    title = artist.name,
-                    subtitle = strings["common.artist"],
-                    onClick = { onOpenArtist(artist) },
-                    size = ShelfCardSize,
-                    circularArt = true,
-                    artwork = {
-                        CoverArt(
-                            coverUrl = if (artist.coverIsLocal) null else artist.coverUrl,
-                            localPath = if (artist.coverIsLocal) artist.coverUrl else null,
-                            contentDescription = artist.name,
-                            modifier = Modifier.fillMaxSize(),
-                            shape = CircleShape,
-                            seed = artist.id,
-                            fallbackIcon = Icons.Rounded.Person,
-                            iconSize = 40.dp,
-                        )
-                    },
-                )
-            }
-        }
-    }
-}
-
-private fun LazyListScope.albumsSection(
-    albums: List<Album>,
-    onOpenAlbum: (Album) -> Unit,
-    strings: AppStrings,
-) {
-    item(key = "albums-header") {
-        SectionHeader(
-            title = strings["search.filter.albums"],
-            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-        )
-    }
-    item(key = "albums-shelf") {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = Gutter),
-            horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-        ) {
-            items(albums, key = { album -> album.id }) { album ->
-                CoverCard(
-                    title = album.title,
-                    subtitle = strings.format("search.card.album", album.artistLine),
-                    onClick = { onOpenAlbum(album) },
-                    size = ShelfCardSize,
-                    artwork = {
-                        CoverArt(
-                            coverUrl = if (album.coverIsLocal) null else album.coverUrl,
-                            localPath = if (album.coverIsLocal) album.coverUrl else null,
-                            contentDescription = album.title,
-                            modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 8.dp,
-                            seed = album.id,
-                            fallbackIcon = Icons.Rounded.Album,
-                            iconSize = 36.dp,
-                        )
-                    },
-                )
-            }
-        }
-    }
+    val subtitle = listOfNotNull(
+        artist.takeIf { it.isNotBlank() },
+        item.year?.toString(),
+    ).joinToString(" • ").ifBlank { strings["common.album"] }
+    val localPath = (item as? UnifiedAlbumItem.Local)?.album?.takeIf { it.coverIsLocal }?.coverUrl
+    val remoteUrl = if (localPath != null) null else item.coverUrl
+    CoverCard(
+        title = title,
+        subtitle = subtitle,
+        onClick = onClick,
+        size = size,
+        artwork = {
+            CoverArt(
+                coverUrl = remoteUrl,
+                localPath = localPath,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 8.dp,
+                seed = item.key,
+                fallbackIcon = Icons.Rounded.Album,
+                iconSize = 36.dp,
+            )
+        },
+    )
 }
 
 private fun LazyListScope.playlistsSection(
@@ -1363,369 +1512,31 @@ private fun LazyListScope.playlistsSection(
     }
 }
 
-private fun LazyListScope.cloudArchiveSection(
-    cloudState: CloudSearchUiState,
-    cloudAlbums: List<CloudSearchAlbumDto>,
-    cloudArtists: List<CloudSearchArtistDto>,
-    cloudTracks: List<CloudSearchTrackDto>,
-    filter: String,
-    catalogOpening: String?,
-    onOpenCloudAlbum: (CloudSearchAlbumDto) -> Unit,
-    onOpenCloudArtist: (CloudSearchArtistDto) -> Unit,
-    onOpenCloudTrack: (CloudSearchTrackDto) -> Unit,
-    onRetryCloud: () -> Unit,
-    strings: AppStrings,
-) {
-    when (cloudState) {
-        CloudSearchUiState.Idle -> Unit
-        CloudSearchUiState.Loading -> {
-            item(key = "cloud-header") {
-                SectionHeader(
-                    title = strings["search.section.cloud"],
-                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                )
-            }
-            item(key = "cloud-loading") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Gutter, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = MuifyColors.Green,
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = strings["search.cloud.loading"],
-                        style = MuifyType.BodySmall,
-                        color = MuifyColors.TextSecondary,
-                    )
-                }
-            }
-        }
-        is CloudSearchUiState.Error -> {
-            item(key = "cloud-header") {
-                SectionHeader(
-                    title = strings["search.section.cloud"],
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
-            }
-            item(key = "cloud-error") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = Gutter, end = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = MuifyColors.Warning,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = cloudState.message.ifBlank { strings["search.cloud_error"] },
-                        style = MuifyType.BodySmall,
-                        color = MuifyColors.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    MuifyTextButton(
-                        text = strings["common.retry"],
-                        onClick = onRetryCloud,
-                        color = MuifyColors.Green,
-                    )
-                }
-            }
-        }
-        is CloudSearchUiState.Success -> {
-            val showTracks = (filter == FILTER_ALL || filter == FILTER_SONGS) && cloudTracks.isNotEmpty()
-            val showAlbums = (filter == FILTER_ALL || filter == FILTER_ALBUMS) && cloudAlbums.isNotEmpty()
-            val showArtists = (filter == FILTER_ALL || filter == FILTER_ARTISTS) && cloudArtists.isNotEmpty()
-            if (!showTracks && !showAlbums && !showArtists) return
-            if (catalogOpening?.startsWith("cloud-") == true) {
-                item(key = "cloud-opening") { CatalogOpeningRow() }
-            }
-            if (showTracks) {
-                item(key = "cloud-songs-header") {
-                    SectionHeader(
-                        title = strings["search.section.cloud_songs"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                    )
-                }
-                itemsIndexed(
-                    items = cloudTracks.take(MAX_SONG_ROWS),
-                    key = { index, hit -> "cloud-song:$index:${hit.resolvedId}" },
-                ) { _, hit ->
-                    val display = remember(hit) {
-                        val artistRefs = hit.artists.map { it.trim() }.filter { it.isNotBlank() }
-                            .map { ArtistRef(stableId("ar", it.lowercase(Locale.ROOT)), it) }
-                        Track(
-                            id = "cloud:${hit.resolvedId}",
-                            title = hit.title,
-                            artists = artistRefs,
-                            albumTitle = hit.albumTitle.orEmpty(),
-                            durationMs = hit.durationMs,
-                            trackNumber = hit.trackNumber,
-                            discNumber = hit.discNumber,
-                            source = SourceKind.CLOUD,
-                            isrc = hit.isrc,
-                            cloudTrackId = hit.resolvedId,
-                            cloudArtistId = hit.artistId,
-                            cloudAlbumId = hit.albumId,
-                        )
-                    }
-                    MuifyTrackRow(
-                        track = display,
-                        onClick = { onOpenCloudTrack(hit) },
-                        onMoreClick = { onOpenCloudTrack(hit) },
-                        onLongClick = { onOpenCloudTrack(hit) },
-                    )
-                }
-            }
-            if (showAlbums) {
-                item(key = "cloud-albums-header") {
-                    SectionHeader(
-                        title = strings["search.section.cloud_albums"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                item(key = "cloud-albums-shelf") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-                    ) {
-                        items(
-                            items = cloudAlbums,
-                            key = { album -> "cloud-album:${album.resolvedId}" },
-                        ) { album ->
-                            CoverCard(
-                                title = album.title,
-                                subtitle = listOfNotNull(
-                                    strings["common.album"],
-                                    album.artistName.takeIf { it.isNotBlank() },
-                                    album.year?.toString(),
-                                ).joinToString(" • "),
-                                onClick = { onOpenCloudAlbum(album) },
-                                size = ShelfCardSize,
-                                artwork = {
-                                    CoverArt(
-                                        coverUrl = album.coverUrl,
-                                        contentDescription = album.title,
-                                        modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 8.dp,
-                                        seed = album.resolvedId.ifBlank { album.title },
-                                        fallbackIcon = Icons.Rounded.Album,
-                                        iconSize = 36.dp,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            if (showArtists) {
-                item(key = "cloud-artists-header") {
-                    SectionHeader(
-                        title = strings["search.section.cloud_artists"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                item(key = "cloud-artists-shelf") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-                    ) {
-                        items(
-                            items = cloudArtists,
-                            key = { artist -> "cloud-artist:${artist.id}" },
-                        ) { artist ->
-                            CoverCard(
-                                title = artist.name,
-                                subtitle = strings["common.artist"],
-                                onClick = { onOpenCloudArtist(artist) },
-                                size = ShelfCardSize,
-                                circularArt = true,
-                                artwork = {
-                                    CoverArt(
-                                        coverUrl = artist.imageUrl,
-                                        contentDescription = artist.name,
-                                        modifier = Modifier.fillMaxSize(),
-                                        shape = CircleShape,
-                                        seed = artist.id.ifBlank { artist.name },
-                                        fallbackIcon = Icons.Rounded.Person,
-                                        iconSize = 40.dp,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun LazyListScope.catalogSection(
-    catalogState: CatalogUiState,
-    catalogAlbums: List<CatalogAlbum>,
-    catalogArtists: List<CatalogArtist>,
-    catalogTracks: List<CatalogTrackHit>,
-    filter: String,
-    catalogOpening: String?,
-    onOpenCatalogAlbum: (CatalogAlbum) -> Unit,
-    onOpenCatalogArtist: (CatalogArtist) -> Unit,
-    onOpenCatalogTrack: (CatalogTrackHit) -> Unit,
-    onOpenCatalogAlbumFromHit: (CatalogTrackHit) -> Unit,
-    onRetryCatalog: () -> Unit,
-    strings: AppStrings,
-) {
-    when (catalogState) {
-        CatalogUiState.Idle -> Unit
-        CatalogUiState.Loading -> {
-            item(key = "catalog-header") {
-                SectionHeader(
-                    title = strings["search.section.catalog"],
-                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                )
-            }
-            item(key = "catalog-loading") { CatalogLoadingRow() }
-        }
-        is CatalogUiState.Error -> {
-            item(key = "catalog-header") {
-                SectionHeader(
-                    title = strings["search.section.catalog"],
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
-            }
-            item(key = "catalog-error") { CatalogErrorRow(onRetry = onRetryCatalog) }
-        }
-        is CatalogUiState.Success -> {
-            val showAlbums = (filter == FILTER_ALL || filter == FILTER_ALBUMS) && catalogAlbums.isNotEmpty()
-            val showArtists = (filter == FILTER_ALL || filter == FILTER_ARTISTS) && catalogArtists.isNotEmpty()
-            val showTracks = (filter == FILTER_ALL || filter == FILTER_SONGS) && catalogTracks.isNotEmpty()
-            if (!showAlbums && !showArtists && !showTracks && catalogOpening == null) return
-            if (catalogOpening != null) {
-                item(key = "catalog-opening") { CatalogOpeningRow() }
-            }
-            if (showTracks) {
-                item(key = "catalog-songs-header") {
-                    SectionHeader(
-                        title = strings["search.section.catalog_songs"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                    )
-                }
-                itemsIndexed(
-                    items = catalogTracks.take(MAX_SONG_ROWS),
-                    key = { index, hit -> "catalog-song:$index:${hit.providerId}:${hit.track.providerId ?: hit.track.title}" },
-                ) { _, hit ->
-                    val display = remember(hit) { hit.toDisplayTrack() }
-                    MuifyTrackRow(
-                        track = display,
-                        onClick = { onOpenCatalogTrack(hit) },
-                        onMoreClick = { onOpenCatalogAlbumFromHit(hit) },
-                        onLongClick = { onOpenCatalogAlbumFromHit(hit) },
-                    )
-                }
-            }
-            if (showAlbums) {
-                item(key = "catalog-albums-header") {
-                    SectionHeader(
-                        title = strings["search.section.catalog_albums"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                item(key = "catalog-albums-shelf") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-                    ) {
-                        items(
-                            items = catalogAlbums,
-                            key = { album -> "cat-album:${album.providerId}:${album.providerItemId ?: album.title}" },
-                        ) { album ->
-                            CoverCard(
-                                title = album.title,
-                                subtitle = listOfNotNull(
-                                    strings["common.album"],
-                                    album.artistName.takeIf { it.isNotBlank() },
-                                    album.year?.toString(),
-                                ).joinToString(" • "),
-                                onClick = { onOpenCatalogAlbum(album) },
-                                size = ShelfCardSize,
-                                artwork = {
-                                    CoverArt(
-                                        coverUrl = album.coverUrl,
-                                        contentDescription = album.title,
-                                        modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 8.dp,
-                                        seed = album.providerItemId ?: album.title,
-                                        fallbackIcon = Icons.Rounded.Album,
-                                        iconSize = 36.dp,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            if (showArtists) {
-                item(key = "catalog-artists-header") {
-                    SectionHeader(
-                        title = strings["search.section.catalog_artists"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                item(key = "catalog-artists-shelf") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-                    ) {
-                        items(
-                            items = catalogArtists,
-                            key = { artist -> "cat-artist:${artist.providerId}:${artist.providerItemId ?: artist.name}" },
-                        ) { artist ->
-                            CoverCard(
-                                title = artist.name,
-                                subtitle = strings["common.artist"],
-                                onClick = { onOpenCatalogArtist(artist) },
-                                size = ShelfCardSize,
-                                circularArt = true,
-                                artwork = {
-                                    CoverArt(
-                                        coverUrl = artist.imageUrl,
-                                        contentDescription = artist.name,
-                                        modifier = Modifier.fillMaxSize(),
-                                        shape = CircleShape,
-                                        seed = artist.providerItemId ?: artist.name,
-                                        fallbackIcon = Icons.Rounded.Person,
-                                        iconSize = 40.dp,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 private fun providerKeyFor(providerId: String): String = when (providerId) {
     "deezer_metadata", "deezer" -> "deezer"
     "itunes_metadata", "itunes" -> "itunes"
     "musicbrainz" -> "musicbrainz"
     else -> providerId
+}
+
+private fun CloudSearchTrackDto.toDisplayTrack(resolvedCoverUrl: String?): Track {
+    val artistRefs = artists.map { it.trim() }.filter { it.isNotBlank() }
+        .map { ArtistRef(stableId("ar", it.lowercase(Locale.ROOT)), it) }
+    return Track(
+        id = "cloud:$resolvedId",
+        title = title,
+        artists = artistRefs,
+        albumTitle = albumTitle.orEmpty(),
+        durationMs = durationMs,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        coverUrl = resolvedCoverUrl ?: coverUrl,
+        source = SourceKind.CLOUD,
+        isrc = isrc,
+        cloudTrackId = resolvedId,
+        cloudArtistId = artistId,
+        cloudAlbumId = albumId,
+    )
 }
 
 private fun CatalogTrackHit.toDisplayTrack(): Track {
@@ -1751,66 +1562,44 @@ private fun CatalogTrackHit.toDisplayTrack(): Track {
     )
 }
 
-private fun LazyListScope.archiveSection(
-    archiveState: ArchiveUiState,
-    onOpenArchiveItem: (ArchiveSearchItem) -> Unit,
-    onRetryArchive: () -> Unit,
-    strings: AppStrings,
-) {
-    when (archiveState) {
-        ArchiveUiState.Idle -> Unit
-        ArchiveUiState.Loading -> {
-            item(key = "archive-header") {
-                SectionHeader(
-                    title = strings["search.section.archive"],
-                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                )
-            }
-            item(key = "archive-loading") { ArchiveLoadingRow() }
-        }
-        is ArchiveUiState.Error -> {
-            item(key = "archive-header") {
-                SectionHeader(
-                    title = strings["search.section.archive"],
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
-            }
-            item(key = "archive-error") { ArchiveErrorRow(onRetry = onRetryArchive) }
-        }
-        is ArchiveUiState.Success -> {
-            val archiveItems = archiveState.items
-            if (archiveItems.isNotEmpty()) {
-                item(key = "archive-header") {
-                    SectionHeader(
-                        title = strings["search.section.archive"],
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                itemsIndexed(
-                    items = archiveItems.chunked(2),
-                    key = { _, row -> "archive-row:${row.first().identifier}" },
-                ) { _, row ->
-                    ArchiveGridRow(row = row, onOpenArchive = onOpenArchiveItem)
-                }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Top result card
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun TopResultCard(
-    top: SearchTopResult,
+private fun UnifiedTopResultCard(
+    top: UnifiedTopItem,
     library: AppData,
     isPlaying: Boolean,
     onClick: () -> Unit,
     onPlayClick: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    val text = topResultText(top, strings)
+    val (title, label) = when (top) {
+        is UnifiedTopItem.TrackTop -> when (val item = top.item) {
+            is UnifiedTrackItem.Local -> item.track.title to strings.format("search.card.song", item.track.artistLine)
+            is UnifiedTrackItem.Cloud -> item.track.title to strings.format("search.card.song", item.track.artists.joinToString(", "))
+            is UnifiedTrackItem.Catalog -> item.hit.track.title to strings.format(
+                "search.card.song",
+                item.hit.track.artists.joinToString(", ").ifBlank { item.hit.albumArtist },
+            )
+        }
+        is UnifiedTopItem.ArtistTop -> when (val item = top.item) {
+            is UnifiedArtistItem.Local -> item.artist.name to strings["common.artist"]
+            is UnifiedArtistItem.Cloud -> item.artist.name to strings["common.artist"]
+            is UnifiedArtistItem.Catalog -> item.artist.name to strings["common.artist"]
+        }
+        is UnifiedTopItem.AlbumTop -> when (val item = top.item) {
+            is UnifiedAlbumItem.Local -> item.album.title to strings.format("search.card.album", item.album.artistLine)
+            is UnifiedAlbumItem.Cloud -> item.album.title to strings.format("search.card.album", item.album.artistName)
+            is UnifiedAlbumItem.Catalog -> item.album.title to strings.format("search.card.album", item.album.artistName)
+            is UnifiedAlbumItem.Archive -> item.item.title to strings.format("search.card.album", item.item.creator)
+        }
+        is UnifiedTopItem.PlaylistTop -> playlistDisplayName(top.playlist, strings) to strings.format(
+            "search.card.playlist",
+            top.playlist.owner.ifBlank { strings["common.you"] },
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1826,15 +1615,60 @@ private fun TopResultCard(
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TopResultArtwork(
-            top = top,
-            library = library,
-            modifier = Modifier.size(88.dp),
-        )
+        val artModifier = Modifier.size(88.dp)
+        when (top) {
+            is UnifiedTopItem.TrackTop -> {
+                val localPath = (top.item as? UnifiedTrackItem.Local)?.track?.localCoverPath
+                val remoteUrl = if (localPath != null) null else top.item.coverUrl
+                CoverArt(
+                    coverUrl = remoteUrl,
+                    localPath = localPath,
+                    contentDescription = title,
+                    modifier = artModifier,
+                    cornerRadius = 4.dp,
+                    seed = top.item.key,
+                    iconSize = 30.dp,
+                )
+            }
+            is UnifiedTopItem.ArtistTop -> {
+                val localPath = (top.item as? UnifiedArtistItem.Local)?.artist?.takeIf { it.coverIsLocal }?.coverUrl
+                val remoteUrl = if (localPath != null) null else top.item.imageUrl
+                CoverArt(
+                    coverUrl = remoteUrl,
+                    localPath = localPath,
+                    contentDescription = title,
+                    modifier = artModifier,
+                    shape = CircleShape,
+                    seed = top.item.key,
+                    fallbackIcon = Icons.Rounded.Person,
+                    iconSize = 34.dp,
+                )
+            }
+            is UnifiedTopItem.AlbumTop -> {
+                val localPath = (top.item as? UnifiedAlbumItem.Local)?.album?.takeIf { it.coverIsLocal }?.coverUrl
+                val remoteUrl = if (localPath != null) null else top.item.coverUrl
+                CoverArt(
+                    coverUrl = remoteUrl,
+                    localPath = localPath,
+                    contentDescription = title,
+                    modifier = artModifier,
+                    cornerRadius = 4.dp,
+                    seed = top.item.key,
+                    fallbackIcon = Icons.Rounded.Album,
+                    iconSize = 34.dp,
+                )
+            }
+            is UnifiedTopItem.PlaylistTop -> PlaylistCover(
+                playlist = top.playlist,
+                tracks = library.tracksFor(top.playlist),
+                modifier = artModifier,
+                cornerRadius = 4.dp,
+            )
+        }
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = text.title,
+                text = title,
                 style = MuifyType.ScreenTitle,
                 color = MuifyColors.TextPrimary,
                 maxLines = 2,
@@ -1842,7 +1676,7 @@ private fun TopResultCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = text.label,
+                text = label,
                 style = MuifyType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                 color = MuifyColors.TextSecondary,
                 maxLines = 1,
@@ -1855,252 +1689,10 @@ private fun TopResultCard(
             isPlaying = isPlaying,
             onClick = onPlayClick,
             contentDescription = if (isPlaying) {
-                strings.format("search.top.pause", text.title)
+                strings.format("search.top.pause", title)
             } else {
-                strings.format("search.top.play", text.title)
+                strings.format("search.top.play", title)
             },
         )
-    }
-}
-
-private data class TopResultText(val title: String, val label: String)
-
-private fun topResultText(
-    top: SearchTopResult,
-    strings: AppStrings = stringsFor(AppLanguage.DEFAULT),
-): TopResultText = when (top) {
-    is SearchTopResult.TopSong -> TopResultText(
-        title = top.track.title,
-        label = strings.format("search.card.song", top.track.artistLine),
-    )
-    is SearchTopResult.TopArtist -> TopResultText(
-        title = top.artist.name,
-        label = strings["common.artist"],
-    )
-    is SearchTopResult.TopAlbum -> TopResultText(
-        title = top.album.title,
-        label = strings.format("search.card.album", top.album.artistLine),
-    )
-    is SearchTopResult.TopPlaylist -> TopResultText(
-        title = playlistDisplayName(top.playlist, strings),
-        label = strings.format("search.card.playlist", top.playlist.owner.ifBlank { strings["common.you"] }),
-    )
-}
-
-@Composable
-private fun TopResultArtwork(
-    top: SearchTopResult,
-    library: AppData,
-    modifier: Modifier = Modifier,
-) {
-    when (top) {
-        is SearchTopResult.TopSong -> CoverArt(
-            coverUrl = top.track.coverUrl,
-            localPath = top.track.localCoverPath,
-            contentDescription = top.track.title,
-            modifier = modifier,
-            cornerRadius = 4.dp,
-            seed = top.track.albumId ?: top.track.id,
-            iconSize = 30.dp,
-        )
-        is SearchTopResult.TopArtist -> CoverArt(
-            coverUrl = if (top.artist.coverIsLocal) null else top.artist.coverUrl,
-            localPath = if (top.artist.coverIsLocal) top.artist.coverUrl else null,
-            contentDescription = top.artist.name,
-            modifier = modifier,
-            shape = CircleShape,
-            seed = top.artist.id,
-            fallbackIcon = Icons.Rounded.Person,
-            iconSize = 34.dp,
-        )
-        is SearchTopResult.TopAlbum -> CoverArt(
-            coverUrl = if (top.album.coverIsLocal) null else top.album.coverUrl,
-            localPath = if (top.album.coverIsLocal) top.album.coverUrl else null,
-            contentDescription = top.album.title,
-            modifier = modifier,
-            cornerRadius = 4.dp,
-            seed = top.album.id,
-            fallbackIcon = Icons.Rounded.Album,
-            iconSize = 34.dp,
-        )
-        is SearchTopResult.TopPlaylist -> PlaylistCover(
-            playlist = top.playlist,
-            tracks = library.tracksFor(top.playlist),
-            modifier = modifier,
-            cornerRadius = 4.dp,
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Internet Archive results
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun CatalogLoadingRow() {
-    val strings = LocalStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Gutter, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(18.dp),
-            color = MuifyColors.Green,
-            strokeWidth = 2.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = strings["search.catalog.loading"],
-            style = MuifyType.BodySmall,
-            color = MuifyColors.TextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun CatalogOpeningRow() {
-    val strings = LocalStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Gutter, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(16.dp),
-            color = MuifyColors.Green,
-            strokeWidth = 2.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = strings["search.catalog.opening"],
-            style = MuifyType.BodySmall,
-            color = MuifyColors.TextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun CatalogErrorRow(onRetry: () -> Unit) {
-    val strings = LocalStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = Gutter, end = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.WarningAmber,
-            contentDescription = null,
-            tint = MuifyColors.Warning,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = strings["search.catalog_error"],
-            style = MuifyType.BodySmall,
-            color = MuifyColors.TextSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(4.dp))
-        MuifyTextButton(
-            text = strings["common.retry"],
-            onClick = onRetry,
-            color = MuifyColors.Green,
-        )
-    }
-}
-
-@Composable
-private fun ArchiveLoadingRow() {
-    val strings = LocalStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Gutter, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(18.dp),
-            color = MuifyColors.Green,
-            strokeWidth = 2.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = strings["search.archive.loading"],
-            style = MuifyType.BodySmall,
-            color = MuifyColors.TextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun ArchiveErrorRow(onRetry: () -> Unit) {
-    val strings = LocalStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = Gutter, end = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.WarningAmber,
-            contentDescription = null,
-            tint = MuifyColors.Warning,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = strings["search.archive_error"],
-            style = MuifyType.BodySmall,
-            color = MuifyColors.TextSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(4.dp))
-        MuifyTextButton(
-            text = strings["common.retry"],
-            onClick = onRetry,
-            color = MuifyColors.Green,
-        )
-    }
-}
-
-@Composable
-private fun ArchiveGridRow(
-    row: List<ArchiveSearchItem>,
-    onOpenArchive: (ArchiveSearchItem) -> Unit,
-) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = Gutter, end = Gutter, bottom = 8.dp),
-    ) {
-        val cardSize = minOf(ArchiveCardSize, (maxWidth - ShelfGap) / 2)
-        Row(horizontalArrangement = Arrangement.spacedBy(ShelfGap)) {
-            row.forEach { item ->
-                CoverCard(
-                    title = item.title,
-                    subtitle = "${item.creator} • ${item.licenseLabel}",
-                    onClick = { onOpenArchive(item) },
-                    size = cardSize,
-                    artwork = {
-                        CoverArt(
-                            coverUrl = item.coverUrl,
-                            contentDescription = item.title,
-                            modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 8.dp,
-                            seed = item.identifier,
-                            iconSize = cardSize * 0.28f,
-                        )
-                    },
-                )
-            }
-        }
     }
 }
