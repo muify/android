@@ -21,3 +21,13 @@ release quota. Treat them as costly and opt-in.
   `applicationId` and signing key so in-place updates keep user data.
 - If a task only makes sense with a new release, stop and ask for approval first rather than
   guessing.
+
+## Branching and `main` hygiene
+
+- Work directly on `main` (synced with `origin/main`) unless the user explicitly asks for a
+  feature branch or pull request.
+- If a temporary branch or worktree is created, verify non-breaking behavior, merge it into
+  `main` promptly, remove the worktree, and delete the branch once merged so stale branches
+  do not accumulate.
+- Never leave uncommitted changes or unpushed commits stranded on an old release or feature
+  branch.
