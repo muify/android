@@ -53,6 +53,26 @@ internal val searchStrings: Map<String, Pair<String, String>> = mapOf(
         "Please check your spelling or try different keywords.",
     ),
 
+    // Cloud Archive results
+    "search.section.cloud" to l10n("از آرشیو ابری", "From the Cloud Archive"),
+    "search.section.cloud_songs" to l10n("ترانه‌های آرشیو ابری", "Songs from the Cloud Archive"),
+    "search.section.cloud_albums" to l10n("آلبوم‌های آرشیو ابری", "Albums from the Cloud Archive"),
+    "search.section.cloud_artists" to l10n("هنرمندان آرشیو ابری", "Artists from the Cloud Archive"),
+    "search.cloud.loading" to l10n("در حال جستجو در آرشیو ابری…", "Searching the Cloud Archive…"),
+    "search.cloud_error" to l10n("بارگذاری نتایج آرشیو ابری ناموفق بود", "Couldn't load Cloud Archive results"),
+    "search.cloud_album_error" to l10n(
+        "جزئیات این آلبوم از آرشیو ابری بارگذاری نشد. دوباره تلاش کنید.",
+        "Couldn't load that album from the Cloud Archive. Try again.",
+    ),
+    "search.cloud_artist_error" to l10n(
+        "اطلاعات این هنرمند از آرشیو ابری بارگذاری نشد. دوباره تلاش کنید.",
+        "Couldn't load that artist from the Cloud Archive. Try again.",
+    ),
+    "search.cloud_track_error" to l10n(
+        "این قطعه از آرشیو ابری اضافه نشد. دوباره تلاش کنید.",
+        "Couldn't add that track from the Cloud Archive. Try again.",
+    ),
+
     // Catalog results
     "search.section.catalog" to l10n("از کاتالوگ", "From the catalog"),
     "search.section.catalog_songs" to l10n("ترانه‌های کاتالوگ", "Songs from the catalog"),

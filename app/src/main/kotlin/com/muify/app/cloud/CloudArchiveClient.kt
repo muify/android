@@ -310,6 +310,72 @@ data class CloudEnqueueResultDto(
 )
 
 @Serializable
+data class CloudSearchArtistDto(
+    val id: String = "",
+    val name: String = "",
+    val imageUrl: String? = null,
+    val bio: String? = null,
+    val albumCount: Int = 0,
+    val trackCount: Int = 0,
+)
+
+@Serializable
+data class CloudSearchAlbumDto(
+    val id: String = "",
+    @SerialName("_id") val rawId: String = "",
+    val artistId: String? = null,
+    val artistName: String = "",
+    val title: String = "",
+    val year: Int? = null,
+    val albumType: String? = null,
+    val coverUrl: String? = null,
+    val trackCount: Int = 0,
+    val genres: List<String> = emptyList(),
+) {
+    val resolvedId: String get() = id.ifBlank { rawId }
+}
+
+@Serializable
+data class CloudSearchTrackDto(
+    val id: String = "",
+    @SerialName("_id") val rawId: String = "",
+    val artistId: String? = null,
+    val albumId: String? = null,
+    val albumTitle: String? = null,
+    val title: String = "",
+    val artists: List<String> = emptyList(),
+    @Serializable(with = FlexibleLongSerializer::class)
+    val durationMs: Long = 0L,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 1,
+    val isrc: String? = null,
+    val audio: CloudTrackAudioDto? = null,
+) {
+    val resolvedId: String get() = id.ifBlank { rawId }
+    val audioAvailable: Boolean get() = audio?.available == true
+}
+
+@Serializable
+data class CloudSearchResponseDto(
+    val query: String = "",
+    val artists: List<CloudSearchArtistDto> = emptyList(),
+    val albums: List<CloudSearchAlbumDto> = emptyList(),
+    val tracks: List<CloudSearchTrackDto> = emptyList(),
+)
+
+@Serializable
+data class CloudArtistDetailResponseDto(
+    val artist: CloudArtistDto = CloudArtistDto(),
+    val albums: List<CloudAlbumDto> = emptyList(),
+)
+
+@Serializable
+data class CloudArtistTracksResponseDto(
+    val items: List<CloudTrackDto> = emptyList(),
+    val total: Int = 0,
+)
+
+@Serializable
 data class CloudTrackStatusDto(
     val id: String = "",
     val found: Boolean = false,
@@ -458,6 +524,70 @@ class CloudArchiveClient(
         cursor = cursor,
         deserializer = CloudPage.serializer(CloudTrackDto.serializer()),
     )
+
+    /** `GET /v1/search` — public metadata search across artists, albums and tracks. */
+    suspend fun search(
+        baseUrl: String,
+        query: String,
+        type: String = "all",
+        limit: Int = 10,
+        token: String? = null,
+    ): CloudSearchResponseDto {
+        val trimmed = query.replace(Regex("\\s+"), " ").trim().take(80)
+        if (trimmed.isEmpty()) return CloudSearchResponseDto()
+        val safeType = when (type) {
+            "artists", "albums", "tracks" -> type
+            else -> "all"
+        }
+        val url = buildUrl(
+            baseUrl,
+            listOf("v1", "search"),
+            mapOf(
+                "q" to trimmed,
+                "type" to safeType,
+                "limit" to limit.coerceIn(1, 25).toString(),
+            ),
+        )
+        val request = requestBuilder(url, token)
+            .get()
+            .build()
+        return requestJson(request, CloudSearchResponseDto.serializer())
+    }
+
+    /** `GET /v1/artists/{artistId}` — public artist profile and albums metadata. */
+    suspend fun artistDetail(
+        baseUrl: String,
+        artistId: String,
+        token: String? = null,
+    ): CloudArtistDetailResponseDto {
+        val url = buildUrl(baseUrl, listOf("v1", "artists", artistId))
+        val request = requestBuilder(url, token)
+            .get()
+            .build()
+        return requestJson(request, CloudArtistDetailResponseDto.serializer())
+    }
+
+    /** `GET /v1/artists/{artistId}/tracks` — public track metadata for an artist. */
+    suspend fun artistTracks(
+        baseUrl: String,
+        artistId: String,
+        limit: Int = MAX_PAGE_LIMIT,
+        offset: Int = 0,
+        token: String? = null,
+    ): CloudArtistTracksResponseDto {
+        val url = buildUrl(
+            baseUrl,
+            listOf("v1", "artists", artistId, "tracks"),
+            mapOf(
+                "limit" to limit.coerceIn(1, MAX_PAGE_LIMIT).toString(),
+                "offset" to offset.coerceAtLeast(0).toString(),
+            ),
+        )
+        val request = requestBuilder(url, token)
+            .get()
+            .build()
+        return requestJson(request, CloudArtistTracksResponseDto.serializer())
+    }
 
     /** `GET /v1/tracks/{trackId}` — full metadata for one cloud track. */
     suspend fun track(baseUrl: String, token: String, trackId: String): CloudTrackDto {
@@ -757,6 +887,7 @@ class CloudArchiveClient(
         val message = when (code) {
             401, 403 -> "Cloud token was rejected. Check the token in Music sources."
             404 -> "The cloud server couldn't find that archive item."
+            429 -> "Too many requests right now. Try again shortly."
             400, 422 -> serverMessage.ifBlank { "The cloud server rejected the request." }
             in 500..599 -> "The cloud server had a problem (HTTP $code). Try again later."
             else -> serverMessage.ifBlank { "Cloud server request failed (HTTP $code)." }

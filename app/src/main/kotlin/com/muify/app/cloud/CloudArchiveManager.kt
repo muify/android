@@ -1929,6 +1929,137 @@ class CloudArchiveManager(
         return parts.joinToString(" · ")
     }
 
+    /**
+     * Public metadata search against `GET /v1/search`. Always available to members even when
+     * initial cloud sync configuration has not completed yet.
+     */
+    suspend fun searchCatalog(query: String, limit: Int = 10): CloudSearchResponseDto {
+        val trimmed = query.replace(Regex("\\s+"), " ").trim().take(80)
+        if (trimmed.length < 2) return CloudSearchResponseDto()
+        val baseUrl = publicBaseUrl()
+        val token = activeTokenOrNull()
+        return try {
+            withContext(io) {
+                client.search(baseUrl = baseUrl, query = trimmed, type = "all", limit = limit, token = token)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: CloudApiException) {
+            // Search is public metadata: retry anonymously if a stale token ever yields 401.
+            if (error.statusCode == 401 && !token.isNullOrBlank()) {
+                withContext(io) {
+                    client.search(baseUrl = baseUrl, query = trimmed, type = "all", limit = limit, token = null)
+                }
+            } else {
+                throw error
+            }
+        }
+    }
+
+    /** Imports one cloud artist (and its albums/tracks metadata) into the local library. */
+    suspend fun importCloudArtist(artistId: String): String? {
+        val id = artistId.trim()
+        if (id.isEmpty()) return null
+        val (detail, tracks) = fetchArtistMetadataWithFallback(id)
+        val name = detail.artist.name.trim()
+        if (name.isEmpty()) return null
+        return mergeCloudMetadata(
+            artists = listOf(detail.artist.copy(id = detail.artist.id.ifBlank { id })),
+            albums = detail.albums,
+            tracks = tracks,
+        ).let { merged ->
+            merged.artistProfiles.entries.firstOrNull { it.value.cloudArtistId == id }?.key
+                ?: merged.artists.firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+        }
+    }
+
+    /** Imports one cloud album (with its artist and tracks metadata) into the local library. */
+    suspend fun importCloudAlbum(artistId: String, albumId: String): String? {
+        val aId = artistId.trim()
+        val alId = albumId.trim()
+        if (aId.isEmpty() || alId.isEmpty()) return null
+        val (detail, tracks) = fetchArtistMetadataWithFallback(aId)
+        val album = detail.albums.firstOrNull { it.id == alId } ?: return null
+        val albumTracks = tracks.filter { it.albumId == alId }
+        val merged = mergeCloudMetadata(
+            artists = listOf(detail.artist.copy(id = detail.artist.id.ifBlank { aId })),
+            albums = listOf(album),
+            tracks = albumTracks,
+        )
+        return merged.albumProfiles.entries.firstOrNull { it.value.cloudAlbumId == alId }?.key
+            ?: merged.albums.firstOrNull { it.title.equals(album.title, ignoreCase = true) }?.id
+    }
+
+    /** Imports one cloud track (with its artist/album metadata) into the local library. */
+    suspend fun importCloudTrack(artistId: String, trackId: String): String? {
+        val aId = artistId.trim()
+        val tId = trackId.trim()
+        if (aId.isEmpty() || tId.isEmpty()) return null
+        val (detail, tracks) = fetchArtistMetadataWithFallback(aId)
+        val track = tracks.firstOrNull { it.id == tId } ?: return null
+        val album = track.albumId?.let { id -> detail.albums.firstOrNull { it.id == id } }
+        val merged = mergeCloudMetadata(
+            artists = listOf(detail.artist.copy(id = detail.artist.id.ifBlank { aId })),
+            albums = listOfNotNull(album),
+            tracks = listOf(track),
+        )
+        return merged.tracks.firstOrNull { it.cloudTrackId == tId }?.id
+    }
+
+    private fun publicBaseUrl(): String =
+        CloudUrls.normalizeBaseUrl(repository.data.value.cloud.baseUrl) ?: AccountDefaults.DEFAULT_BASE_URL
+
+    private fun activeTokenOrNull(): String? =
+        (tokens?.currentToken() ?: repository.data.value.cloud.token).trim().takeIf { it.isNotEmpty() }
+
+    private suspend fun fetchArtistMetadataWithFallback(
+        artistId: String,
+    ): Pair<CloudArtistDetailResponseDto, List<CloudTrackDto>> {
+        val baseUrl = publicBaseUrl()
+        val token = activeTokenOrNull()
+        suspend fun fetchWith(tok: String?): Pair<CloudArtistDetailResponseDto, List<CloudTrackDto>> =
+            withContext(io) {
+                val detail = client.artistDetail(baseUrl = baseUrl, artistId = artistId, token = tok)
+                val allTracks = mutableListOf<CloudTrackDto>()
+                var offset = 0
+                var pages = 0
+                while (pages < 20) {
+                    val page = client.artistTracks(
+                        baseUrl = baseUrl,
+                        artistId = artistId,
+                        limit = CloudArchiveClient.MAX_PAGE_LIMIT,
+                        offset = offset,
+                        token = tok,
+                    )
+                    allTracks.addAll(page.items)
+                    pages += 1
+                    offset += page.items.size
+                    if (page.items.size < CloudArchiveClient.MAX_PAGE_LIMIT || (page.total > 0 && offset >= page.total)) {
+                        break
+                    }
+                }
+                detail to allTracks
+            }
+        return try {
+            fetchWith(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: CloudApiException) {
+            if (error.statusCode == 401 && !token.isNullOrBlank()) fetchWith(null) else throw error
+        }
+    }
+
+    private suspend fun mergeCloudMetadata(
+        artists: List<CloudArtistDto>,
+        albums: List<CloudAlbumDto>,
+        tracks: List<CloudTrackDto>,
+    ): com.muify.app.model.AppData = withContext(io) {
+        val catalog = CloudCatalog(artists = artists, albums = albums, tracks = tracks)
+        repository.mergeCloudCatalog(catalog)
+        repository.flush()
+        repository.data.value
+    }
+
     private fun safeErrorMessage(error: Throwable): String = when (error) {
         is CloudApiException -> when (error.errorCode) {
             "daily_stream_limit" -> strings["account.error.daily_stream_limit"]

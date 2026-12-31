@@ -87,6 +87,10 @@ import com.muify.app.model.Playlist
 import com.muify.app.model.SourceKind
 import com.muify.app.model.Track
 import com.muify.app.model.stableId
+import com.muify.app.cloud.CloudSearchAlbumDto
+import com.muify.app.cloud.CloudSearchArtistDto
+import com.muify.app.cloud.CloudSearchResponseDto
+import com.muify.app.cloud.CloudSearchTrackDto
 import com.muify.app.provider.CatalogAlbum
 import com.muify.app.provider.CatalogArtist
 import com.muify.app.provider.CatalogSearchResult
@@ -196,6 +200,13 @@ private sealed interface ArchiveUiState {
     data class Error(val message: String) : ArchiveUiState
 }
 
+private sealed interface CloudSearchUiState {
+    data object Idle : CloudSearchUiState
+    data object Loading : CloudSearchUiState
+    data class Success(val result: CloudSearchResponseDto) : CloudSearchUiState
+    data class Error(val message: String) : CloudSearchUiState
+}
+
 private sealed interface CatalogUiState {
     data object Idle : CatalogUiState
     data object Loading : CatalogUiState
@@ -234,6 +245,8 @@ fun SearchScreen(
     // Resetting the holder when the settled query changes drops stale Archive results instantly.
     val archiveStateHolder = remember(debouncedQuery) { mutableStateOf<ArchiveUiState>(ArchiveUiState.Idle) }
     val archiveState = archiveStateHolder.value
+    val cloudStateHolder = remember(debouncedQuery) { mutableStateOf<CloudSearchUiState>(CloudSearchUiState.Idle) }
+    val cloudState = cloudStateHolder.value
     val catalogStateHolder = remember(debouncedQuery) { mutableStateOf<CatalogUiState>(CatalogUiState.Idle) }
     val catalogState = catalogStateHolder.value
     var catalogOpening by remember { mutableStateOf<String?>(null) }
@@ -290,6 +303,23 @@ fun SearchScreen(
             throw cancelled
         } catch (error: Throwable) {
             ArchiveUiState.Error(error.message ?: strings["search.archive_error"])
+        }
+    }
+
+    // Public Muify Cloud Archive metadata lookup (always available to members).
+    LaunchedEffect(debouncedQuery, retryKey) {
+        val trimmed = debouncedQuery.trim()
+        if (trimmed.length < 2) {
+            cloudStateHolder.value = CloudSearchUiState.Idle
+            return@LaunchedEffect
+        }
+        cloudStateHolder.value = CloudSearchUiState.Loading
+        cloudStateHolder.value = try {
+            CloudSearchUiState.Success(vm.searchCloudArchive(trimmed))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            CloudSearchUiState.Error(error.message ?: strings["search.cloud_error"])
         }
     }
 
@@ -407,6 +437,55 @@ fun SearchScreen(
     val openArchiveItem: (ArchiveSearchItem) -> Unit = { item ->
         recordActiveQuery()
         onOpenArchive(item.identifier)
+    }
+    val openCloudArtist: (CloudSearchArtistDto) -> Unit = { artist ->
+        recordActiveQuery()
+        if (catalogOpening == null && artist.id.isNotBlank()) {
+            catalogOpening = "cloud-artist:${artist.id}"
+            scope.launch {
+                val id = runCatching { vm.importCloudArtist(artist.id) }.getOrNull()
+                catalogOpening = null
+                if (id != null) {
+                    onOpenArtist(id)
+                } else {
+                    vm.showMessage(strings["search.cloud_artist_error"])
+                }
+            }
+        }
+    }
+    val openCloudAlbum: (CloudSearchAlbumDto) -> Unit = { album ->
+        recordActiveQuery()
+        val artistId = album.artistId
+        val albumId = album.resolvedId
+        if (catalogOpening == null && !artistId.isNullOrBlank() && albumId.isNotBlank()) {
+            catalogOpening = "cloud-album:$albumId"
+            scope.launch {
+                val id = runCatching { vm.importCloudAlbum(artistId, albumId) }.getOrNull()
+                catalogOpening = null
+                if (id != null) {
+                    onOpenAlbum(id)
+                } else {
+                    vm.showMessage(strings["search.cloud_album_error"])
+                }
+            }
+        }
+    }
+    val openCloudTrack: (CloudSearchTrackDto) -> Unit = { hit ->
+        recordActiveQuery()
+        val artistId = hit.artistId
+        val trackId = hit.resolvedId
+        if (catalogOpening == null && !artistId.isNullOrBlank() && trackId.isNotBlank()) {
+            catalogOpening = "cloud-track:$trackId"
+            scope.launch {
+                val id = runCatching { vm.importCloudTrack(artistId, trackId) }.getOrNull()
+                catalogOpening = null
+                if (id != null) {
+                    vm.library.value.track(id)?.let { track -> vm.downloadTrackForOffline(track) }
+                } else {
+                    vm.showMessage(strings["search.cloud_track_error"])
+                }
+            }
+        }
     }
     val openCatalogAlbum: (CatalogAlbum) -> Unit = { album ->
         recordActiveQuery()
@@ -552,6 +631,7 @@ fun SearchScreen(
                 cloudProgressFor = { track -> cloudOfflineStates.value[track.id]?.progress },
                 cloudRequestFor = { track -> vm.trackCloudRequest(track) },
                 archiveState = archiveState,
+                cloudSearchState = cloudState,
                 catalogState = catalogState,
                 catalogOpening = catalogOpening,
                 query = activeQuery,
@@ -567,12 +647,19 @@ fun SearchScreen(
                 onOpenPlaylist = openPlaylist,
                 onPlaylistMenu = openPlaylistMenu,
                 onOpenArchiveItem = openArchiveItem,
+                onOpenCloudAlbum = openCloudAlbum,
+                onOpenCloudArtist = openCloudArtist,
+                onOpenCloudTrack = openCloudTrack,
                 onOpenCatalogAlbum = openCatalogAlbum,
                 onOpenCatalogArtist = openCatalogArtist,
                 onOpenCatalogTrack = openCatalogTrack,
                 onOpenCatalogAlbumFromHit = openCatalogAlbumFromHit,
                 onRetryArchive = {
                     archiveStateHolder.value = ArchiveUiState.Loading
+                    retryKey += 1
+                },
+                onRetryCloud = {
+                    cloudStateHolder.value = CloudSearchUiState.Loading
                     retryKey += 1
                 },
                 onRetryCatalog = {
@@ -841,6 +928,7 @@ private fun SearchResultsContent(
     cloudProgressFor: (Track) -> Float?,
     cloudRequestFor: (Track) -> Boolean,
     archiveState: ArchiveUiState,
+    cloudSearchState: CloudSearchUiState,
     catalogState: CatalogUiState,
     catalogOpening: String?,
     query: String,
@@ -856,15 +944,38 @@ private fun SearchResultsContent(
     onOpenPlaylist: (Playlist) -> Unit,
     onPlaylistMenu: (Playlist) -> Unit,
     onOpenArchiveItem: (ArchiveSearchItem) -> Unit,
+    onOpenCloudAlbum: (CloudSearchAlbumDto) -> Unit,
+    onOpenCloudArtist: (CloudSearchArtistDto) -> Unit,
+    onOpenCloudTrack: (CloudSearchTrackDto) -> Unit,
     onOpenCatalogAlbum: (CatalogAlbum) -> Unit,
     onOpenCatalogArtist: (CatalogArtist) -> Unit,
     onOpenCatalogTrack: (CatalogTrackHit) -> Unit,
     onOpenCatalogAlbumFromHit: (CatalogTrackHit) -> Unit,
     onRetryArchive: () -> Unit,
+    onRetryCloud: () -> Unit,
     onRetryCatalog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+    val cloudResult = (cloudSearchState as? CloudSearchUiState.Success)?.result
+    val cloudAlbums = remember(cloudResult, library.albumProfiles) {
+        cloudResult?.albums.orEmpty().filterNot { album ->
+            val aid = album.resolvedId
+            library.albumProfiles.values.any { it.cloudAlbumId == aid }
+        }
+    }
+    val cloudArtists = remember(cloudResult, library.artistProfiles) {
+        cloudResult?.artists.orEmpty().filterNot { artist ->
+            library.artistProfiles.values.any { it.cloudArtistId == artist.id }
+        }
+    }
+    val cloudTracks = remember(cloudResult, library.tracks) {
+        cloudResult?.tracks.orEmpty().filterNot { track ->
+            val tid = track.resolvedId
+            library.tracks.any { it.cloudTrackId == tid }
+        }
+    }
+    val cloudLoading = cloudSearchState is CloudSearchUiState.Loading
     val catalogResult = (catalogState as? CatalogUiState.Success)?.result
     val catalogAlbums = remember(catalogResult, library.albums) {
         catalogResult?.albums.orEmpty().filterNot { album ->
@@ -892,17 +1003,17 @@ private fun SearchResultsContent(
     val catalogLoading = catalogState is CatalogUiState.Loading
     if (filter != FILTER_ALL) {
         val missingMessage = when (filter) {
-            FILTER_SONGS -> if (results.tracks.isEmpty() && catalogTracks.isEmpty() && !catalogLoading) {
+            FILTER_SONGS -> if (results.tracks.isEmpty() && cloudTracks.isEmpty() && catalogTracks.isEmpty() && !cloudLoading && !catalogLoading) {
                 strings["search.no_results.songs"]
             } else {
                 null
             }
-            FILTER_ARTISTS -> if (results.artists.isEmpty() && catalogArtists.isEmpty() && !catalogLoading) {
+            FILTER_ARTISTS -> if (results.artists.isEmpty() && cloudArtists.isEmpty() && catalogArtists.isEmpty() && !cloudLoading && !catalogLoading) {
                 strings["search.no_results.artists"]
             } else {
                 null
             }
-            FILTER_ALBUMS -> if (results.albums.isEmpty() && catalogAlbums.isEmpty() && !catalogLoading) {
+            FILTER_ALBUMS -> if (results.albums.isEmpty() && cloudAlbums.isEmpty() && catalogAlbums.isEmpty() && !cloudLoading && !catalogLoading) {
                 strings["search.no_results.albums"]
             } else {
                 null
@@ -935,12 +1046,17 @@ private fun SearchResultsContent(
         is ArchiveUiState.Success -> archive.items.isEmpty()
         else -> false
     }
+    val cloudReadyEmpty = when (cloudSearchState) {
+        CloudSearchUiState.Idle -> true
+        is CloudSearchUiState.Success -> cloudAlbums.isEmpty() && cloudArtists.isEmpty() && cloudTracks.isEmpty()
+        else -> false
+    }
     val catalogReadyEmpty = when (catalogState) {
         CatalogUiState.Idle -> true
         is CatalogUiState.Success -> catalogAlbums.isEmpty() && catalogArtists.isEmpty() && catalogTracks.isEmpty()
         else -> false
     }
-    val showEmptyState = filter == FILTER_ALL && results.isEmpty && archiveReadyEmpty && catalogReadyEmpty
+    val showEmptyState = filter == FILTER_ALL && results.isEmpty && archiveReadyEmpty && cloudReadyEmpty && catalogReadyEmpty
 
     LazyColumn(
         modifier = modifier,
@@ -998,6 +1114,22 @@ private fun SearchResultsContent(
                 library = library,
                 onOpenPlaylist = onOpenPlaylist,
                 onPlaylistMenu = onPlaylistMenu,
+                strings = strings,
+            )
+        }
+
+        if (filter == FILTER_ALL || filter == FILTER_SONGS || filter == FILTER_ARTISTS || filter == FILTER_ALBUMS) {
+            cloudArchiveSection(
+                cloudState = cloudSearchState,
+                cloudAlbums = cloudAlbums,
+                cloudArtists = cloudArtists,
+                cloudTracks = cloudTracks,
+                filter = filter,
+                catalogOpening = catalogOpening,
+                onOpenCloudAlbum = onOpenCloudAlbum,
+                onOpenCloudArtist = onOpenCloudArtist,
+                onOpenCloudTrack = onOpenCloudTrack,
+                onRetryCloud = onRetryCloud,
                 strings = strings,
             )
         }
@@ -1226,6 +1358,217 @@ private fun LazyListScope.playlistsSection(
                         )
                     },
                 )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.cloudArchiveSection(
+    cloudState: CloudSearchUiState,
+    cloudAlbums: List<CloudSearchAlbumDto>,
+    cloudArtists: List<CloudSearchArtistDto>,
+    cloudTracks: List<CloudSearchTrackDto>,
+    filter: String,
+    catalogOpening: String?,
+    onOpenCloudAlbum: (CloudSearchAlbumDto) -> Unit,
+    onOpenCloudArtist: (CloudSearchArtistDto) -> Unit,
+    onOpenCloudTrack: (CloudSearchTrackDto) -> Unit,
+    onRetryCloud: () -> Unit,
+    strings: AppStrings,
+) {
+    when (cloudState) {
+        CloudSearchUiState.Idle -> Unit
+        CloudSearchUiState.Loading -> {
+            item(key = "cloud-header") {
+                SectionHeader(
+                    title = strings["search.section.cloud"],
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+            }
+            item(key = "cloud-loading") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Gutter, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = MuifyColors.Green,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = strings["search.cloud.loading"],
+                        style = MuifyType.BodySmall,
+                        color = MuifyColors.TextSecondary,
+                    )
+                }
+            }
+        }
+        is CloudSearchUiState.Error -> {
+            item(key = "cloud-header") {
+                SectionHeader(
+                    title = strings["search.section.cloud"],
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+            }
+            item(key = "cloud-error") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = Gutter, end = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = MuifyColors.Warning,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = cloudState.message.ifBlank { strings["search.cloud_error"] },
+                        style = MuifyType.BodySmall,
+                        color = MuifyColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    MuifyTextButton(
+                        text = strings["common.retry"],
+                        onClick = onRetryCloud,
+                        color = MuifyColors.Green,
+                    )
+                }
+            }
+        }
+        is CloudSearchUiState.Success -> {
+            val showTracks = (filter == FILTER_ALL || filter == FILTER_SONGS) && cloudTracks.isNotEmpty()
+            val showAlbums = (filter == FILTER_ALL || filter == FILTER_ALBUMS) && cloudAlbums.isNotEmpty()
+            val showArtists = (filter == FILTER_ALL || filter == FILTER_ARTISTS) && cloudArtists.isNotEmpty()
+            if (!showTracks && !showAlbums && !showArtists) return
+            if (catalogOpening?.startsWith("cloud-") == true) {
+                item(key = "cloud-opening") { CatalogOpeningRow() }
+            }
+            if (showTracks) {
+                item(key = "cloud-songs-header") {
+                    SectionHeader(
+                        title = strings["search.section.cloud_songs"],
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    )
+                }
+                itemsIndexed(
+                    items = cloudTracks.take(MAX_SONG_ROWS),
+                    key = { index, hit -> "cloud-song:$index:${hit.resolvedId}" },
+                ) { _, hit ->
+                    val display = remember(hit) {
+                        val artistRefs = hit.artists.map { it.trim() }.filter { it.isNotBlank() }
+                            .map { ArtistRef(stableId("ar", it.lowercase(Locale.ROOT)), it) }
+                        Track(
+                            id = "cloud:${hit.resolvedId}",
+                            title = hit.title,
+                            artists = artistRefs,
+                            albumTitle = hit.albumTitle.orEmpty(),
+                            durationMs = hit.durationMs,
+                            trackNumber = hit.trackNumber,
+                            discNumber = hit.discNumber,
+                            source = SourceKind.CLOUD,
+                            isrc = hit.isrc,
+                            cloudTrackId = hit.resolvedId,
+                            cloudArtistId = hit.artistId,
+                            cloudAlbumId = hit.albumId,
+                        )
+                    }
+                    MuifyTrackRow(
+                        track = display,
+                        onClick = { onOpenCloudTrack(hit) },
+                        onMoreClick = { onOpenCloudTrack(hit) },
+                        onLongClick = { onOpenCloudTrack(hit) },
+                    )
+                }
+            }
+            if (showAlbums) {
+                item(key = "cloud-albums-header") {
+                    SectionHeader(
+                        title = strings["search.section.cloud_albums"],
+                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                    )
+                }
+                item(key = "cloud-albums-shelf") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
+                    ) {
+                        items(
+                            items = cloudAlbums,
+                            key = { album -> "cloud-album:${album.resolvedId}" },
+                        ) { album ->
+                            CoverCard(
+                                title = album.title,
+                                subtitle = listOfNotNull(
+                                    strings["common.album"],
+                                    album.artistName.takeIf { it.isNotBlank() },
+                                    album.year?.toString(),
+                                ).joinToString(" • "),
+                                onClick = { onOpenCloudAlbum(album) },
+                                size = ShelfCardSize,
+                                artwork = {
+                                    CoverArt(
+                                        coverUrl = album.coverUrl,
+                                        contentDescription = album.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 8.dp,
+                                        seed = album.resolvedId.ifBlank { album.title },
+                                        fallbackIcon = Icons.Rounded.Album,
+                                        iconSize = 36.dp,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (showArtists) {
+                item(key = "cloud-artists-header") {
+                    SectionHeader(
+                        title = strings["search.section.cloud_artists"],
+                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                    )
+                }
+                item(key = "cloud-artists-shelf") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(ShelfGap),
+                    ) {
+                        items(
+                            items = cloudArtists,
+                            key = { artist -> "cloud-artist:${artist.id}" },
+                        ) { artist ->
+                            CoverCard(
+                                title = artist.name,
+                                subtitle = strings["common.artist"],
+                                onClick = { onOpenCloudArtist(artist) },
+                                size = ShelfCardSize,
+                                circularArt = true,
+                                artwork = {
+                                    CoverArt(
+                                        coverUrl = artist.imageUrl,
+                                        contentDescription = artist.name,
+                                        modifier = Modifier.fillMaxSize(),
+                                        shape = CircleShape,
+                                        seed = artist.id.ifBlank { artist.name },
+                                        fallbackIcon = Icons.Rounded.Person,
+                                        iconSize = 40.dp,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
