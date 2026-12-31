@@ -21,6 +21,10 @@ release quota. Treat them as costly and opt-in.
   `applicationId` and signing key so in-place updates keep user data.
 - If a task only makes sense with a new release, stop and ask for approval first rather than
   guessing.
+- Any future client release (`linux`, `android`, or `webplayer`) must also update `muify.ir`
+  (`muify/webpage`: download links, version badges in both Persian and English,
+  `deploy/mirror/install.sh`, mirrored assets in `/srv/muify-site/downloads/`, and redeploy to
+  `muify.ir`) as well as `muify/muify.github.io` (`website`) download links.
 
 ## Branching and `main` hygiene
 
