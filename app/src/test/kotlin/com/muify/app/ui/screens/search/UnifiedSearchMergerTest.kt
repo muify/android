@@ -3,6 +3,7 @@ package com.muify.app.ui.screens.search
 import com.muify.app.cloud.CloudSearchAlbumDto
 import com.muify.app.cloud.CloudSearchArtistDto
 import com.muify.app.cloud.CloudSearchResponseDto
+import com.muify.app.cloud.CloudSearchTopResultDto
 import com.muify.app.cloud.CloudSearchTrackDto
 import com.muify.app.model.ArtistRef
 import com.muify.app.model.Track
@@ -116,6 +117,40 @@ class UnifiedSearchMergerTest {
         assertTrue(merged.missingArchiveArtists.contains("Elixir 9"))
         assertFalse(merged.missingArchiveArtists.contains("Anathema"))
         assertTrue(merged.topResult is UnifiedTopItem.TrackTop)
+    }
+
+    @Test
+    fun `preserves provider ordering and honors topResult when schemaVersion is 2`() {
+        val merged = UnifiedSearchMerger.merge(
+            query = "test",
+            local = SearchResults(),
+            cloud = CloudSearchResponseDto(
+                schemaVersion = 2,
+                query = "test",
+                topResult = CloudSearchTopResultDto(kind = "album", id = "al-2"),
+                artists = listOf(
+                    CloudSearchArtistDto(id = "ar-b", name = "Beta", inArchive = true),
+                    CloudSearchArtistDto(id = "ar-a", name = "Test", inArchive = true),
+                ),
+                albums = listOf(
+                    CloudSearchAlbumDto(id = "al-2", artistId = "ar-a", artistName = "Test", title = "Record Two", inArchive = true),
+                    CloudSearchAlbumDto(id = "al-1", artistId = "ar-a", artistName = "Test", title = "Test Album", inArchive = true),
+                ),
+            ),
+            catalog = null,
+            archive = emptyList(),
+        )
+        assertEquals(
+            listOf("Beta", "Test"),
+            merged.artists.map { (it as UnifiedArtistItem.Cloud).artist.name },
+        )
+        assertEquals(
+            listOf("Record Two", "Test Album"),
+            merged.albums.map { (it as UnifiedAlbumItem.Cloud).album.title },
+        )
+        assertTrue(merged.topResult is UnifiedTopItem.AlbumTop)
+        val topAlbum = (merged.topResult as UnifiedTopItem.AlbumTop).item as UnifiedAlbumItem.Cloud
+        assertEquals("al-2", topAlbum.album.resolvedId)
     }
 
     @Test

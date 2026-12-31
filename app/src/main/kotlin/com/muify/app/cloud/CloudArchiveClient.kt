@@ -368,8 +368,16 @@ private data class SearchDiscoverRequestDto(
 )
 
 @Serializable
+data class CloudSearchTopResultDto(
+    val kind: String = "",
+    val id: String = "",
+)
+
+@Serializable
 data class CloudSearchResponseDto(
+    val schemaVersion: Int = 1,
     val query: String = "",
+    val topResult: CloudSearchTopResultDto? = null,
     val artists: List<CloudSearchArtistDto> = emptyList(),
     val albums: List<CloudSearchAlbumDto> = emptyList(),
     val tracks: List<CloudSearchTrackDto> = emptyList(),
@@ -603,9 +611,12 @@ class CloudArchiveClient(
     suspend fun artistDetail(
         baseUrl: String,
         artistId: String,
+        name: String? = null,
         token: String? = null,
     ): CloudArtistDetailResponseDto {
-        val url = buildUrl(baseUrl, listOf("v1", "artists", artistId))
+        val cleanName = name?.replace(Regex("\\s+"), " ")?.trim()?.take(200).orEmpty()
+        val query = if (cleanName.isNotEmpty()) mapOf("name" to cleanName) else emptyMap()
+        val url = buildUrl(baseUrl, listOf("v1", "artists", artistId), query)
         val request = requestBuilder(url, token)
             .get()
             .build()

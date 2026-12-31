@@ -290,54 +290,44 @@ fun SearchScreen(
         }
     }
 
-    // Internet Archive lookup, keyed on the settled query and an explicit retry counter.
-    LaunchedEffect(debouncedQuery, retryKey) {
-        val trimmed = debouncedQuery.trim()
-        if (trimmed.length < 2) {
-            archiveStateHolder.value = ArchiveUiState.Idle
-            return@LaunchedEffect
-        }
-        archiveStateHolder.value = ArchiveUiState.Loading
-        archiveStateHolder.value = try {
-            ArchiveUiState.Success(vm.searchArchive(trimmed).take(MAX_ARCHIVE_RESULTS))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            ArchiveUiState.Error(error.message ?: strings["search.archive_error"])
-        }
-    }
-
-    // Public Muify Cloud Archive metadata lookup (always available to members).
+    // Provider-first search: GET /v1/search already merges Cloud Archive + Deezer + iTunes + Internet Archive.
+    // Only fall back to direct open-catalog and Internet Archive lookups when the provider is unreachable.
     LaunchedEffect(debouncedQuery, retryKey) {
         val trimmed = debouncedQuery.trim()
         if (trimmed.length < 2) {
             cloudStateHolder.value = CloudSearchUiState.Idle
+            catalogStateHolder.value = CatalogUiState.Idle
+            archiveStateHolder.value = ArchiveUiState.Idle
             return@LaunchedEffect
         }
         cloudStateHolder.value = CloudSearchUiState.Loading
-        cloudStateHolder.value = try {
+        catalogStateHolder.value = CatalogUiState.Idle
+        archiveStateHolder.value = ArchiveUiState.Idle
+        val cloudOutcome = try {
             CloudSearchUiState.Success(vm.searchCloudArchive(trimmed))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
             CloudSearchUiState.Error(error.message ?: strings["search.cloud_error"])
         }
-    }
-
-    // Open catalog lookup (Deezer / iTunes / MusicBrainz) for complete remote search results.
-    LaunchedEffect(debouncedQuery, retryKey) {
-        val trimmed = debouncedQuery.trim()
-        if (trimmed.length < 2) {
-            catalogStateHolder.value = CatalogUiState.Idle
-            return@LaunchedEffect
-        }
-        catalogStateHolder.value = CatalogUiState.Loading
-        catalogStateHolder.value = try {
-            CatalogUiState.Success(vm.searchCatalog(trimmed))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            CatalogUiState.Error(error.message ?: strings["search.catalog_error"])
+        cloudStateHolder.value = cloudOutcome
+        if (cloudOutcome is CloudSearchUiState.Error) {
+            catalogStateHolder.value = CatalogUiState.Loading
+            archiveStateHolder.value = ArchiveUiState.Loading
+            catalogStateHolder.value = try {
+                CatalogUiState.Success(vm.searchCatalog(trimmed))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                CatalogUiState.Error(error.message ?: strings["search.catalog_error"])
+            }
+            archiveStateHolder.value = try {
+                ArchiveUiState.Success(vm.searchArchive(trimmed).take(MAX_ARCHIVE_RESULTS))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                ArchiveUiState.Error(error.message ?: strings["search.archive_error"])
+            }
         }
     }
 
@@ -486,66 +476,42 @@ fun SearchScreen(
     }
     val openCloudArtist: (CloudSearchArtistDto) -> Unit = openCloudArtist@{ artist ->
         recordActiveQuery()
-        if (!artist.inArchive) {
-            val ext = artist.externalIds
-            val providerId = when {
-                !ext["deezer"].isNullOrBlank() -> "deezer"
-                !ext["itunes"].isNullOrBlank() -> "itunes"
-                !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
-                else -> "deezer"
-            }
-            openCatalogArtist(
-                CatalogArtist(
-                    providerId = providerId,
-                    providerItemId = ext[providerId],
-                    name = artist.name,
-                    imageUrl = artist.imageUrl,
-                ),
-            )
-            return@openCloudArtist
-        }
-        if (catalogOpening == null && artist.id.isNotBlank()) {
-            catalogOpening = "cloud-artist:${artist.id}"
+        if (catalogOpening == null && (artist.id.isNotBlank() || artist.name.isNotBlank())) {
+            catalogOpening = "cloud-artist:${artist.id.ifBlank { artist.name }}"
             scope.launch {
-                val id = runCatching { vm.importCloudArtist(artist.id) }.getOrNull()
+                val id = if (artist.id.isNotBlank()) {
+                    runCatching { vm.importCloudArtist(artist.id, artist.name) }.getOrNull()
+                } else {
+                    null
+                }
                 catalogOpening = null
                 if (id != null) {
                     onOpenArtist(id)
                 } else {
-                    vm.showMessage(strings["search.cloud_artist_error"])
+                    val ext = artist.externalIds
+                    val providerId = when {
+                        !ext["deezer"].isNullOrBlank() -> "deezer"
+                        !ext["itunes"].isNullOrBlank() -> "itunes"
+                        !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
+                        else -> "deezer"
+                    }
+                    openCatalogArtist(
+                        CatalogArtist(
+                            providerId = providerId,
+                            providerItemId = ext[providerId],
+                            name = artist.name,
+                            imageUrl = artist.imageUrl,
+                        ),
+                    )
                 }
             }
         }
     }
     val openCloudAlbum: (CloudSearchAlbumDto) -> Unit = openCloudAlbum@{ album ->
         recordActiveQuery()
-        if (!album.inArchive) {
-            val iaId = album.externalIds["archive"]
-            if (!iaId.isNullOrBlank() && album.externalIds["deezer"].isNullOrBlank() && album.externalIds["itunes"].isNullOrBlank()) {
-                onOpenArchive(iaId)
-                return@openCloudAlbum
-            }
-            val ext = album.externalIds
-            val providerId = when {
-                !ext["deezer"].isNullOrBlank() -> "deezer"
-                !ext["itunes"].isNullOrBlank() -> "itunes"
-                !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
-                else -> "deezer"
-            }
-            openCatalogAlbum(
-                CatalogAlbum(
-                    providerId = providerId,
-                    providerItemId = ext[providerId],
-                    title = album.title,
-                    artistName = album.artistName,
-                    year = album.year,
-                    albumType = album.albumType,
-                    coverUrl = album.coverUrl,
-                    trackCount = album.trackCount.takeIf { it > 0 },
-                    genres = album.genres,
-                    externalIds = ext,
-                ),
-            )
+        val iaId = album.externalIds["archive"]
+        if (!album.inArchive && !iaId.isNullOrBlank() && album.externalIds["deezer"].isNullOrBlank() && album.externalIds["itunes"].isNullOrBlank()) {
+            onOpenArchive(iaId)
             return@openCloudAlbum
         }
         val artistId = album.artistId
@@ -553,12 +519,32 @@ fun SearchScreen(
         if (catalogOpening == null && !artistId.isNullOrBlank() && albumId.isNotBlank()) {
             catalogOpening = "cloud-album:$albumId"
             scope.launch {
-                val id = runCatching { vm.importCloudAlbum(artistId, albumId) }.getOrNull()
+                val id = runCatching { vm.importCloudAlbum(artistId, albumId, album.artistName) }.getOrNull()
                 catalogOpening = null
                 if (id != null) {
                     onOpenAlbum(id)
                 } else {
-                    vm.showMessage(strings["search.cloud_album_error"])
+                    val ext = album.externalIds
+                    val providerId = when {
+                        !ext["deezer"].isNullOrBlank() -> "deezer"
+                        !ext["itunes"].isNullOrBlank() -> "itunes"
+                        !ext["musicbrainz"].isNullOrBlank() -> "musicbrainz"
+                        else -> "deezer"
+                    }
+                    openCatalogAlbum(
+                        CatalogAlbum(
+                            providerId = providerId,
+                            providerItemId = ext[providerId],
+                            title = album.title,
+                            artistName = album.artistName,
+                            year = album.year,
+                            albumType = album.albumType,
+                            coverUrl = album.coverUrl,
+                            trackCount = album.trackCount.takeIf { it > 0 },
+                            genres = album.genres,
+                            externalIds = ext,
+                        ),
+                    )
                 }
             }
         }

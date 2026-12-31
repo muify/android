@@ -1987,32 +1987,39 @@ class CloudArchiveManager(
     }
 
     /** Imports one cloud artist (and its albums/tracks metadata) into the local library. */
-    suspend fun importCloudArtist(artistId: String): String? {
+    suspend fun importCloudArtist(artistId: String, artistName: String? = null): String? {
         val id = artistId.trim()
         if (id.isEmpty()) return null
-        val (detail, tracks) = fetchArtistMetadataWithFallback(id)
-        val name = detail.artist.name.trim()
+        val (detail, tracks) = fetchArtistMetadataWithFallback(id, artistName)
+        val resolvedId = detail.artist.id.ifBlank { id }
+        val name = detail.artist.name.trim().ifBlank { artistName?.trim().orEmpty() }
         if (name.isEmpty()) return null
         return mergeCloudMetadata(
-            artists = listOf(detail.artist.copy(id = detail.artist.id.ifBlank { id })),
+            artists = listOf(detail.artist.copy(id = resolvedId, name = name)),
             albums = detail.albums,
             tracks = tracks,
         ).let { merged ->
-            merged.artistProfiles.entries.firstOrNull { it.value.cloudArtistId == id }?.key
+            merged.artistProfiles.entries.firstOrNull { it.value.cloudArtistId == resolvedId }?.key
+                ?: merged.artistProfiles.entries.firstOrNull { it.value.cloudArtistId == id }?.key
                 ?: merged.artists.firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
         }
     }
 
     /** Imports one cloud album (with its artist and tracks metadata) into the local library. */
-    suspend fun importCloudAlbum(artistId: String, albumId: String): String? {
+    suspend fun importCloudAlbum(
+        artistId: String,
+        albumId: String,
+        artistName: String? = null,
+    ): String? {
         val aId = artistId.trim()
         val alId = albumId.trim()
         if (aId.isEmpty() || alId.isEmpty()) return null
-        val (detail, tracks) = fetchArtistMetadataWithFallback(aId)
+        val (detail, tracks) = fetchArtistMetadataWithFallback(aId, artistName)
+        val resolvedArtistId = detail.artist.id.ifBlank { aId }
         val album = detail.albums.firstOrNull { it.id == alId } ?: return null
         val albumTracks = tracks.filter { it.albumId == alId }
         val merged = mergeCloudMetadata(
-            artists = listOf(detail.artist.copy(id = detail.artist.id.ifBlank { aId })),
+            artists = listOf(detail.artist.copy(id = resolvedArtistId)),
             albums = listOf(album),
             tracks = albumTracks,
         )
@@ -2044,23 +2051,32 @@ class CloudArchiveManager(
 
     private suspend fun fetchArtistMetadataWithFallback(
         artistId: String,
+        artistName: String? = null,
     ): Pair<CloudArtistDetailResponseDto, List<CloudTrackDto>> {
         val baseUrl = publicBaseUrl()
         val token = activeTokenOrNull()
         suspend fun fetchWith(tok: String?): Pair<CloudArtistDetailResponseDto, List<CloudTrackDto>> =
             withContext(io) {
-                val detail = client.artistDetail(baseUrl = baseUrl, artistId = artistId, token = tok)
+                val detail = client.artistDetail(
+                    baseUrl = baseUrl,
+                    artistId = artistId,
+                    name = artistName,
+                    token = tok,
+                )
+                val resolvedId = detail.artist.id.ifBlank { artistId }
                 val allTracks = mutableListOf<CloudTrackDto>()
                 var offset = 0
                 var pages = 0
                 while (pages < 20) {
-                    val page = client.artistTracks(
-                        baseUrl = baseUrl,
-                        artistId = artistId,
-                        limit = CloudArchiveClient.MAX_PAGE_LIMIT,
-                        offset = offset,
-                        token = tok,
-                    )
+                    val page = runCatching {
+                        client.artistTracks(
+                            baseUrl = baseUrl,
+                            artistId = resolvedId,
+                            limit = CloudArchiveClient.MAX_PAGE_LIMIT,
+                            offset = offset,
+                            token = tok,
+                        )
+                    }.getOrNull() ?: break
                     allTracks.addAll(page.items)
                     pages += 1
                     offset += page.items.size

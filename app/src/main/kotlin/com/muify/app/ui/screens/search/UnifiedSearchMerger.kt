@@ -508,21 +508,80 @@ object UnifiedSearchMerger {
             noteMissing(primaryArtist, score - 2.0)
         }
 
-        val rankedTracks = tracksMap.values.sortedWith(
-            compareByDescending<UnifiedTrackItem> { it.score }
-                .thenByDescending { trackOriginBonus(it) }
-                .thenByDescending { !it.coverUrl.isNullOrBlank() },
-        )
-        val rankedArtists = artistsMap.values.sortedWith(
-            compareByDescending<UnifiedArtistItem> { it.score }
-                .thenByDescending { artistOriginBonus(it) }
-                .thenByDescending { !it.imageUrl.isNullOrBlank() },
-        )
-        val rankedAlbums = albumsMap.values.sortedWith(
-            compareByDescending<UnifiedAlbumItem> { it.score }
-                .thenByDescending { albumOriginBonus(it) }
-                .thenByDescending { !it.coverUrl.isNullOrBlank() },
-        )
+        val isProviderV2 = (cloud?.schemaVersion ?: 1) >= 2
+        val rankedTracks: List<UnifiedTrackItem>
+        val rankedArtists: List<UnifiedArtistItem>
+        val rankedAlbums: List<UnifiedAlbumItem>
+
+        if (isProviderV2 && cloud != null) {
+            fun <T> orderByKeys(keys: List<String>, fullMap: Map<String, T>): List<T> {
+                val out = mutableListOf<T>()
+                val used = mutableSetOf<String>()
+                for (k in keys) {
+                    if (k.isBlank() || !used.add(k)) continue
+                    fullMap[k]?.let { out.add(it) }
+                }
+                for ((k, v) in fullMap) {
+                    if (k !in used) out.add(v)
+                }
+                return out
+            }
+            rankedTracks = orderByKeys(
+                cloud.tracks.map { trackKey(it.title, it.artists.firstOrNull().orEmpty()) },
+                tracksMap,
+            )
+            rankedArtists = orderByKeys(
+                cloud.artists.map { artistKey(it.name) },
+                artistsMap,
+            )
+            rankedAlbums = orderByKeys(
+                cloud.albums.map { albumKey(it.title, it.artistName) },
+                albumsMap,
+            )
+        } else {
+            rankedTracks = tracksMap.values.sortedWith(
+                compareByDescending<UnifiedTrackItem> { it.score }
+                    .thenByDescending { trackOriginBonus(it) }
+                    .thenByDescending { !it.coverUrl.isNullOrBlank() },
+            )
+            rankedArtists = artistsMap.values.sortedWith(
+                compareByDescending<UnifiedArtistItem> { it.score }
+                    .thenByDescending { artistOriginBonus(it) }
+                    .thenByDescending { !it.imageUrl.isNullOrBlank() },
+            )
+            rankedAlbums = albumsMap.values.sortedWith(
+                compareByDescending<UnifiedAlbumItem> { it.score }
+                    .thenByDescending { albumOriginBonus(it) }
+                    .thenByDescending { !it.coverUrl.isNullOrBlank() },
+            )
+        }
+
+        val providerTop: UnifiedTopItem? = if (isProviderV2 && cloud?.topResult != null) {
+            val top = cloud.topResult
+            when (top.kind) {
+                "artist" -> {
+                    val c = cloud.artists.firstOrNull { it.id == top.id }
+                    val item = c?.let { artistsMap[artistKey(it.name)] }
+                        ?: rankedArtists.firstOrNull { it is UnifiedArtistItem.Cloud && it.artist.id == top.id }
+                    item?.let { UnifiedTopItem.ArtistTop(it) }
+                }
+                "album" -> {
+                    val c = cloud.albums.firstOrNull { it.resolvedId == top.id }
+                    val item = c?.let { albumsMap[albumKey(it.title, it.artistName)] }
+                        ?: rankedAlbums.firstOrNull { it is UnifiedAlbumItem.Cloud && it.album.resolvedId == top.id }
+                    item?.let { UnifiedTopItem.AlbumTop(it) }
+                }
+                "track" -> {
+                    val c = cloud.tracks.firstOrNull { it.resolvedId == top.id }
+                    val item = c?.let { tracksMap[trackKey(it.title, it.artists.firstOrNull().orEmpty())] }
+                        ?: rankedTracks.firstOrNull { it is UnifiedTrackItem.Cloud && it.track.resolvedId == top.id }
+                    item?.let { UnifiedTopItem.TrackTop(it) }
+                }
+                else -> null
+            }
+        } else {
+            null
+        }
 
         val topCandidates = mutableListOf<Triple<UnifiedTopItem, Double, Int>>()
         rankedTracks.firstOrNull()?.let { item ->
@@ -549,7 +608,7 @@ object UnifiedSearchMerger {
                 ),
             )
         }
-        val topResult = topCandidates
+        val topResult = providerTop ?: topCandidates
             .sortedWith(compareByDescending<Triple<UnifiedTopItem, Double, Int>> { it.second }.thenByDescending { it.third })
             .firstOrNull()?.first
 
