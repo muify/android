@@ -12,6 +12,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
@@ -67,9 +68,10 @@ import kotlinx.coroutines.launch
  * In both modes `skipSilence` stays OFF (Media3's generic skip-silence would shorten quiet
  * passages inside songs) and `pauseAtEndOfMediaItems` stays OFF so ExoPlayer preloads the next
  * queue item. Media3's built-in TrimmingAudioProcessor still removes LAME/Xing/Opus encoder
- * delay/padding metadata on the 16-bit PCM path; FLAC/WAV/OGG are natively gapless. The
- * load-control settings and wake mode stay unchanged so CPU and battery behavior does not
- * regress. Note that AudioFlinger/HAL (and the output device) may still resample to the system
+ * delay/padding metadata on the 16-bit PCM path; FLAC/WAV/OGG are natively gapless. For battery
+ * life the player uses dynamic scheduling (no 10 ms playback-thread wakeups), a deep streaming
+ * buffer (long radio-idle periods) and, in lossless mode only, gapless audio offload to the DSP.
+ * Note that AudioFlinger/HAL (and the output device) may still resample to the system
  * mix rate: this removes app-imposed conversion, not hardware conversion.
  */
 @UnstableApi
@@ -96,6 +98,7 @@ class PlaybackService : MediaSessionService() {
             context = applicationContext,
             tokenProvider = { container.repository.data.value.cloud.token },
             cacheProvider = { CloudStreamCache.get(applicationContext) },
+            httpClient = container.streamHttpClient,
         )
         val initialMode = container.playback.audioMode.value
         val player = buildPlayer(initialMode)
@@ -157,15 +160,53 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setSkipSilenceEnabled(false)
             .setPauseAtEndOfMediaItems(false)
+            // Audio-only power saving: instead of waking the playback thread every 10 ms, the
+            // player sleeps until the audio renderer actually needs more data (Media3 1.4+).
+            .experimentalSetDynamicSchedulingEnabled(true)
             // Each ExoPlayer owns its playback thread; Media3 requires a distinct LoadControl
             // per player, so the buffer settings are rebuilt whenever the pipeline is swapped.
+            // A deep buffer lets streamed tracks download in long bursts so the cellular/Wi-Fi
+            // radio can drop back to idle between loads instead of waking every ~40 s.
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 60_000, 2_000, 4_000)
+                    .setBufferDurationsMs(
+                        MIN_BUFFER_MS,
+                        MAX_BUFFER_MS,
+                        BUFFER_FOR_PLAYBACK_MS,
+                        BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                    )
+                    .setTargetBufferBytes(TARGET_BUFFER_BYTES)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
             .build()
+            .also { player -> applyOffloadPreferences(player, mode) }
+
+    /**
+     * Lossless mode has no active audio processors at normal speed, so compressed audio can be
+     * handed to the device's audio DSP ("offload"): decoding then happens on the low-power
+     * audio hardware and the CPU can stay asleep for seconds at a time while the screen is off.
+     * Gapless support is required so queues keep their seamless transitions; devices/formats
+     * without gapless offload transparently fall back to the normal decode path.
+     *
+     * Normalized mode must never offload: offloaded (encoded) audio bypasses the processor
+     * chain that provides 48 kHz/stereo normalization and edge-silence trimming.
+     */
+    private fun applyOffloadPreferences(player: ExoPlayer, mode: PlaybackAudioMode) {
+        val offloadMode = if (mode.usesSeamlessProcessorChain) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        }
+        val preferences = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(offloadMode)
+            .setIsGaplessSupportRequired(true)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(preferences)
+            .build()
+    }
 
     /**
      * Rebuilds the ExoPlayer with the renderer factory for [mode] and swaps it into the live
@@ -228,6 +269,14 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val PLAYBACK_CHANNEL_ID = "muify_playback"
         const val PLAYBACK_NOTIFICATION_ID = 1001
+
+        private const val MIN_BUFFER_MS = 30_000
+        private const val MAX_BUFFER_MS = 150_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 2_000
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
+
+        /** ~150 s of 16-bit/44.1 kHz FLAC; lossy streams reach the time limit well before this. */
+        private const val TARGET_BUFFER_BYTES = 32 * 1024 * 1024
     }
 }
 

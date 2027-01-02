@@ -60,6 +60,17 @@ class AppContainer(context: Context) {
         .retryOnConnectionFailure(true)
         .build()
 
+    /** Shares [httpClient]'s connection pool and dispatcher with streaming/prefetch audio. */
+    val streamHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
     val secureTokenStore: SecureTokenStore = AndroidSecureTokenStore(appContext)
     val cloudTokens: CloudTokenProvider = CloudTokenProvider(secureTokenStore)
     val repository: LibraryRepository = LibraryRepository(
@@ -91,6 +102,7 @@ class AppContainer(context: Context) {
         repository,
         appScope,
         stringsProvider = stringsProvider,
+        streamHttpClient = streamHttpClient,
     )
     val localImporter: LocalFileImporter = LocalFileImporter(
         appContext,

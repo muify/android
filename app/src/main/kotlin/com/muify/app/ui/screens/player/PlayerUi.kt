@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -378,62 +377,6 @@ internal fun trackChangeDirection(
     return if (targetIndex > initialIndex) 1 else -1
 }
 
-private object UnanchoredTrackKey
-
-// PlaybackEngine publishes a new position every 250ms.
-private const val SEEK_TICK_MS = 250
-private const val SEEK_SNAP_BACKWARD_MS = 400f
-private const val SEEK_SNAP_FORWARD_MS = 1_000f
-
-/**
- * Playback position that advances linearly between the player's 250ms position ticks instead of
- * stair-stepping. Snaps immediately on pause, on track change and on large jumps (seek or track
- * reset). While [scrubbing] is true the caller owns the visual position and the animation holds.
- *
- * Returned as the [Animatable] itself so callers can read `.value` inside a draw lambda (redraw
- * only) instead of reading it during composition (which would recompose at 60fps).
- */
-@Composable
-private fun rememberSmoothedPosition(
-    positionMs: Long,
-    durationMs: Long,
-    playing: Boolean,
-    trackKey: Any?,
-    scrubbing: Boolean,
-): Animatable<Float, AnimationVector1D> {
-    val shown = remember { Animatable(0f) }
-    val safeDuration = durationMs.coerceAtLeast(0L)
-    var anchoredKey by remember { mutableStateOf<Any?>(UnanchoredTrackKey) }
-
-    LaunchedEffect(trackKey, positionMs, playing, safeDuration, scrubbing) {
-        val target = positionMs.coerceIn(0L, safeDuration).toFloat()
-        val trackChanged = trackKey != anchoredKey
-        anchoredKey = trackKey
-        if (scrubbing) return@LaunchedEffect
-        if (!playing) {
-            shown.snapTo(target)
-            return@LaunchedEffect
-        }
-        val current = shown.value
-        if (trackChanged ||
-            target < current - SEEK_SNAP_BACKWARD_MS ||
-            target > current + SEEK_SNAP_FORWARD_MS
-        ) {
-            shown.snapTo(target)
-        }
-        // Aim one tick ahead so the next poll lands where this animation ends; a late poll is
-        // absorbed smoothly at slightly above 1x rather than jumping.
-        val end = (target + SEEK_TICK_MS).coerceAtMost(safeDuration.toFloat())
-        if (end > shown.value) {
-            shown.animateTo(
-                targetValue = end,
-                animationSpec = tween(durationMillis = SEEK_TICK_MS, easing = LinearEasing),
-            )
-        }
-    }
-    return shown
-}
-
 // ---------------------------------------------------------------------------
 // Seek bar
 // ---------------------------------------------------------------------------
@@ -454,8 +397,13 @@ internal fun NowPlayingSeekSection(
     trackKey: Any?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    visible: Boolean = true,
 ) {
-    val position by positionState.collectAsStateWithLifecycle()
+    // Keep the State object (not a delegated value): the Canvas reads it in its draw phase, so a
+    // 250ms position tick only redraws the bar instead of recomposing the whole section. The
+    // previous per-tick 250ms tween animated the bar at full display refresh (60-120fps) for as
+    // long as music played, re-rendering the whole Now Playing window for a ~0.5dp/tick move.
+    val positionValue = positionState.collectAsStateWithLifecycle()
     val safeDuration = durationMs.coerceAtLeast(0L)
     val latestOnSeek by rememberUpdatedState(onSeek)
     val strings = LocalStrings.current
@@ -467,22 +415,15 @@ internal fun NowPlayingSeekSection(
     // the UI stuck in the dragging state.
     LaunchedEffect(safeDuration, trackKey) { dragging = false }
 
-    val shown = rememberSmoothedPosition(
-        positionMs = position.positionMs,
-        durationMs = safeDuration,
-        playing = playing,
-        trackKey = trackKey,
-        scrubbing = dragging,
-    )
-    // Seconds-resolution label state: derived from the 60fps smoothing value but only invalidates
-    // composition when the displayed second changes (and during scrubbing when the drag second
-    // changes). The Canvas below reads `shown.value` directly in its draw phase.
-    val labelPositionMs by remember(safeDuration) {
+    // Seconds-resolution label state: only invalidates composition when the displayed second
+    // changes (and during scrubbing when the drag second changes). When covered by Queue/Lyrics,
+    // read the plain StateFlow value so Compose stops subscribing to 4 Hz ticks underneath.
+    val labelPositionMs by remember(safeDuration, visible) {
         derivedStateOf {
             val raw = if (dragging) {
                 dragFraction * safeDuration.toFloat()
             } else {
-                shown.value
+                (if (visible) positionValue.value else positionState.value).positionMs.toFloat()
             }
             ((raw.toLong() / 1000L) * 1000L).coerceIn(0L, safeDuration)
         }
@@ -492,17 +433,14 @@ internal fun NowPlayingSeekSection(
     } else {
         0f
     }
-    val bufferedFraction = if (safeDuration > 0L) {
-        (position.bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
 
     Column(modifier = modifier) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
+                // Own render layer: a tick re-records only this bar, not the Now Playing root.
+                .graphicsLayer {}
                 .pointerInput(safeDuration, rtl) {
                     if (safeDuration <= 0L) return@pointerInput
                     val duration = safeDuration
@@ -557,10 +495,16 @@ internal fun NowPlayingSeekSection(
             val top = centerY - trackHeight / 2f
             val thumbRadius = 6.dp.toPx()
             val fullWidth = size.width
+            val current = if (visible) positionValue.value else positionState.value
             val visualPositionMs = if (dragging) {
                 (dragFraction * safeDuration.toFloat()).toLong()
             } else {
-                shown.value.toLong()
+                current.positionMs.coerceIn(0L, safeDuration)
+            }
+            val bufferedFraction = if (safeDuration > 0L) {
+                (current.bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
             }
             val fraction = if (safeDuration > 0L) {
                 (visualPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)

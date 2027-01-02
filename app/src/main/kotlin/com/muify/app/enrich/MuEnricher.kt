@@ -315,14 +315,16 @@ class MuEnricher(
         state: RunState,
     ) {
         val data = repository.data.value
-        val albums = albumIds.distinct().mapNotNull { id -> data.albums.firstOrNull { it.id == id } }
+        val albumsById = data.albums.associateBy { it.id }
+        val albums = albumIds.distinct().mapNotNull { albumsById[it] }
             .filter { album -> state.batch.albums[album.id] == null || force }
             .filter { album -> force || albumNeedsEnrichment(album) }
         if (albums.isNotEmpty()) {
             state.total += albums.size
             enrichAlbumInternal(albums, force, cacheImages, state)
         }
-        val artists = artistIds.distinct().mapNotNull { id -> data.artists.firstOrNull { it.id == id } }
+        val artistsById = data.artists.associateBy { it.id }
+        val artists = artistIds.distinct().mapNotNull { artistsById[it] }
             .filter { artist -> state.batch.artists[artist.id] == null || force }
             .filter { artist -> force || artistNeedsEnrichment(artist.id) }
         if (artists.isNotEmpty()) {

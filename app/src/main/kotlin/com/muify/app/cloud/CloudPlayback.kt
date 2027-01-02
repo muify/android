@@ -27,13 +27,28 @@ object CloudPlayback {
      * Uses the default authenticated endpoint `/v1/tracks/<cloudTrackId>/audio`.
      */
     fun streamUrl(track: Track, cloud: CloudArchiveState): String? {
+        // Cheap per-track checks first: this runs in library-wide loops on the main thread.
         if (!cloud.enabled) return null
-        if (cloud.token.isBlank()) return null
-        val baseUrl = CloudUrls.normalizeBaseUrl(cloud.baseUrl) ?: return null
         if (!track.cloudAudioAvailable) return null
+        if (cloud.token.isBlank()) return null
         val trackId = track.cloudTrackId?.trim().orEmpty()
-        if (!SAFE_TRACK_ID.matches(trackId)) return null
+        if (trackId.isEmpty() || !SAFE_TRACK_ID.matches(trackId)) return null
+        val baseUrl = normalizedBaseUrl(cloud.baseUrl) ?: return null
         return baseUrl + streamPathFor(trackId, storedPath = null)
+    }
+
+    /** Single-entry cache of the last normalized base URL, keyed by the raw base URL string. */
+    private class NormalizedBase(val raw: String, val normalized: String?)
+
+    @Volatile
+    private var normalizedBaseCache: NormalizedBase? = null
+
+    private fun normalizedBaseUrl(raw: String): String? {
+        val cached = normalizedBaseCache
+        if (cached != null && cached.raw == raw) return cached.normalized
+        val normalized = CloudUrls.normalizeBaseUrl(raw)
+        normalizedBaseCache = NormalizedBase(raw, normalized)
+        return normalized
     }
 
     fun isStreamable(track: Track, cloud: CloudArchiveState): Boolean = streamUrl(track, cloud) != null

@@ -1460,11 +1460,10 @@ class CloudArchiveManager(
         }
 
         val since = repository.data.value.cloud.lastCatalogSyncAt.coerceAtLeast(0L)
-        Diagnostics.log(
-            "cloud-sync",
+        Diagnostics.log("cloud-sync") {
             "manifest start trigger=$trigger since=$since statsTracks=${snapshot.tracksTotal} " +
-                "statsWithAudio=${snapshot.tracksWithAudio} ${Diagnostics.memorySummary()}",
-        )
+                "statsWithAudio=${snapshot.tracksWithAudio} ${Diagnostics.memorySummary()}"
+        }
         var latestServerTime = 0L
         val onServerTime: (Long) -> Unit = { value ->
             if (value > latestServerTime) latestServerTime = value
@@ -2102,7 +2101,6 @@ class CloudArchiveManager(
     ): com.muify.app.model.AppData = withContext(io) {
         val catalog = CloudCatalog(artists = artists, albums = albums, tracks = tracks)
         repository.mergeCloudCatalog(catalog)
-        repository.flush()
         repository.data.value
     }
 

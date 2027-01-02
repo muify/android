@@ -575,6 +575,12 @@ data class AppData(
     val likedPlaylist: Playlist?
         get() = playlists.firstOrNull { it.isLiked || it.id == MuifyIds.LIKED_PLAYLIST }
 
+    val likedTrackIds: Set<String>
+        get() {
+            val ids = likedPlaylist?.trackIds ?: return emptySet()
+            return AppDataDerivedCache.likedTrackIds(ids)
+        }
+
     val playlistsSorted: List<Playlist>
         get() = AppDataDerivedCache.playlistsSorted(playlists) {
             playlists.sortedWith(
@@ -596,7 +602,7 @@ data class AppData(
     }
 
     fun albumsForArtist(artistId: String): List<Album> =
-        albums.filter { album -> album.artistIds.contains(artistId) }
+        AppDataDerivedCache.albumsByArtistId(albums)[artistId].orEmpty()
 
     fun artistProfile(artistId: String): ArtistProfile? = artistProfiles[artistId]
 
@@ -808,6 +814,8 @@ private data class ArtistListCache(
     val artists: List<Artist>,
 )
 private data class SortedPlaylistsCache(val playlists: List<Playlist>, val sorted: List<Playlist>)
+private data class AlbumsByArtistCache(val albums: List<Album>, val byArtistId: Map<String, List<Album>>)
+private data class LikedIdsCache(val trackIds: List<String>, val set: Set<String>)
 
 /**
  * Cross-snapshot memoization for the expensive AppData derived indexes. AppData instances are
@@ -819,6 +827,8 @@ private object AppDataDerivedCache {
     @Volatile private var albumList: AlbumListCache? = null
     @Volatile private var artistList: ArtistListCache? = null
     @Volatile private var sortedPlaylists: SortedPlaylistsCache? = null
+    @Volatile private var albumsByArtist: AlbumsByArtistCache? = null
+    @Volatile private var likedIds: LikedIdsCache? = null
 
     fun tracksById(tracks: List<Track>): Map<String, Track> {
         val cached = trackIndex
@@ -872,6 +882,35 @@ private object AppDataDerivedCache {
             if (current != null && current.playlists === playlists) return current.sorted
             val built = compute()
             sortedPlaylists = SortedPlaylistsCache(playlists, built)
+            return built
+        }
+    }
+
+    fun albumsByArtistId(albums: List<Album>): Map<String, List<Album>> {
+        val cached = albumsByArtist
+        if (cached != null && cached.albums === albums) return cached.byArtistId
+        synchronized(this) {
+            val current = albumsByArtist
+            if (current != null && current.albums === albums) return current.byArtistId
+            val built = HashMap<String, MutableList<Album>>()
+            for (album in albums) {
+                for (artistId in album.artistIds) {
+                    built.getOrPut(artistId) { mutableListOf() }.add(album)
+                }
+            }
+            albumsByArtist = AlbumsByArtistCache(albums, built)
+            return built
+        }
+    }
+
+    fun likedTrackIds(trackIds: List<String>): Set<String> {
+        val cached = likedIds
+        if (cached != null && cached.trackIds === trackIds) return cached.set
+        synchronized(this) {
+            val current = likedIds
+            if (current != null && current.trackIds === trackIds) return current.set
+            val built = trackIds.toHashSet()
+            likedIds = LikedIdsCache(trackIds, built)
             return built
         }
     }

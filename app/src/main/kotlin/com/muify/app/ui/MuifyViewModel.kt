@@ -23,6 +23,7 @@ import com.muify.app.download.SmartDownloadPhase
 import com.muify.app.download.SmartDownloadState
 import com.muify.app.download.SourceSearchState
 import com.muify.app.enrich.EnrichmentProgress
+import com.muify.app.i18n.AppLanguage
 import com.muify.app.i18n.AppStrings
 import com.muify.app.i18n.stringsFor
 import com.muify.app.model.AppData
@@ -78,6 +79,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -122,6 +124,33 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
     val library: StateFlow<AppData> = container.repository.data
     val ready: StateFlow<Boolean> = container.repository.ready
     val player: StateFlow<PlayerState> = container.playback.state
+
+    /**
+     * Narrow projections for the root app shell. Collecting the whole [library] at the root made
+     * every library write (recording a play, cloud polls, enrichment) recompose the entire shell.
+     */
+    val language: StateFlow<String> = container.repository.data
+        .map { AppLanguage.normalize(it.settings.language) }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            AppLanguage.normalize(container.repository.data.value.settings.language),
+        )
+    val torrentsEnabled: StateFlow<Boolean> = container.repository.data
+        .map { it.settings.torrentsEnabled }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, container.repository.data.value.settings.torrentsEnabled)
+    val currentTrack: StateFlow<Track?> = combine(
+        container.repository.data,
+        container.playback.state.map { it.currentTrackId }.distinctUntilChanged(),
+    ) { data, trackId -> trackId?.let { data.track(it) } }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            container.playback.state.value.currentTrackId?.let { container.repository.data.value.track(it) },
+        )
     val playbackPosition: StateFlow<PlaybackPosition> = container.playback.position
     val downloads: StateFlow<List<DownloadTask>> = container.downloads.tasks
     /**
@@ -318,6 +347,7 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         container.folderSync.setAppForeground(true)
         container.telegramSync.setAppForeground(true)
         container.cloudArchive.setAppForeground(true)
+        container.torrents.setAppForeground(true)
         container.updates.clearInstallPermissionHint()
         container.updates.checkIfDue()
         startUpdateRefreshLoop()
@@ -328,6 +358,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         container.folderSync.setAppForeground(false)
         container.telegramSync.setAppForeground(false)
         container.cloudArchive.setAppForeground(false)
+        container.torrents.setAppForeground(false)
+        container.repository.flushPending()
         updateRefreshJob?.cancel()
         updateRefreshJob = null
     }
@@ -484,10 +516,12 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
      * tab, Downloads screen, "already downloaded" checks) and as the local side of [canPlay].
      */
     fun hasLocalAudio(track: Track?): Boolean {
+        // Path check only. Audio lives in app-private storage, the repository prunes missing files
+        // on startup and clears audioPath when it deletes audio, and PlaybackEngine re-checks the
+        // file before playing. The previous exists()+length() pair ran two filesystem syscalls per
+        // track on the main thread inside whole-library UI filters (~20k stats per recompute).
         if (track == null) return false
-        if (track.audioPath.isNullOrBlank()) return false
-        val file = container.repository.audioFile(track) ?: return false
-        return file.exists() && file.length() > 0L
+        return !track.audioPath.isNullOrBlank()
     }
 
     fun hasLocalAudio(trackId: String): Boolean = hasLocalAudio(library.value.track(trackId))
@@ -502,7 +536,8 @@ class MuifyViewModel(private val container: AppContainer) : ViewModel() {
         return CloudPlayback.streamUrl(track, library.value.cloud) != null
     }
 
-    fun isLiked(trackId: String): Boolean = library.value.likedPlaylist?.trackIds?.contains(trackId) == true
+    /** O(1) per row using the identity-memoized liked id set on [AppData]. */
+    fun isLiked(trackId: String): Boolean = trackId in library.value.likedTrackIds
 
     fun isPinned(playlistId: String): Boolean = library.value.playlists.firstOrNull { it.id == playlistId }?.pinned == true
 

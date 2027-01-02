@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.io.File
 
 /** Upper bound of streamed bytes prefetched for the next queued track (4 MiB). */
@@ -141,6 +142,7 @@ class NextTrackPrefetcher internal constructor(
     private val cachedBytesLookup: (String, Long) -> Long,
     private val localAudioProvider: (Track) -> File?,
     private val prefetchRunner: (suspend (PrefetchPlan) -> Unit)?,
+    private val httpClient: OkHttpClient? = null,
 ) {
     constructor(
         context: Context?,
@@ -153,6 +155,7 @@ class NextTrackPrefetcher internal constructor(
         },
         localAudioProvider: (Track) -> File? = { null },
         prefetchRunner: (suspend (PrefetchPlan) -> Unit)? = null,
+        httpClient: OkHttpClient? = null,
     ) : this(
         context = context,
         cacheProvider = cacheProvider,
@@ -162,6 +165,7 @@ class NextTrackPrefetcher internal constructor(
         cachedBytesLookup = { key, length -> cachedBytes(cacheProvider(), key, length) },
         localAudioProvider = localAudioProvider,
         prefetchRunner = prefetchRunner,
+        httpClient = httpClient,
     )
 
     private val lock = Any()
@@ -290,7 +294,8 @@ class NextTrackPrefetcher internal constructor(
         synchronized(this) {
             streamFactory?.let { return it }
             val appContext = requireNotNull(context) { "Context required for default cloud prefetch" }
-            return CloudStreamDataSourceFactory(appContext, tokenProvider, cacheProvider)
+            val client = httpClient ?: CloudStreamDataSourceFactory.sharedHttpClient()
+            return CloudStreamDataSourceFactory(appContext, tokenProvider, cacheProvider, client)
                 .also { streamFactory = it }
         }
     }

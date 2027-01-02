@@ -31,9 +31,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -81,6 +84,7 @@ class PlaybackEngine(
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val shuffler: (List<QueueEntry>) -> List<QueueEntry> = { it.shuffled() },
     private val stringsProvider: () -> AppStrings = { stringsFor(AppLanguage.EN) },
+    streamHttpClient: OkHttpClient? = null,
 ) {
     private val strings get() = stringsProvider()
     private val _state = MutableStateFlow(PlayerState())
@@ -121,8 +125,12 @@ class PlaybackEngine(
         tokenProvider = { repository.data.value.cloud.token },
         scope = scope,
         localAudioProvider = repository::audioFile,
+        httpClient = streamHttpClient,
     )
     private var lastPrefetchInputs: PrefetchInputs? = null
+    private var lastAudioModeEntries: List<QueueEntry>? = null
+    private var lastAudioModeTracks: List<Track>? = null
+    private var lastAudioModeLossless: Boolean? = null
 
     private data class PrefetchInputs(
         val currentUid: String?,
@@ -141,18 +149,54 @@ class PlaybackEngine(
                 "nextUid=$nextUid, nextTrackId=$nextTrackId, cloudEnabled=$cloudEnabled, enabled=$enabled)"
     }
 
+    private class PlaybackRepoKey(
+        val tracks: List<Track>,
+        val cloudEnabled: Boolean,
+        val cloudBaseUrl: String,
+        val cloudToken: String,
+        val losslessAudio: Boolean,
+    ) {
+        override fun equals(other: Any?): Boolean =
+            other is PlaybackRepoKey &&
+                tracks === other.tracks &&
+                cloudEnabled == other.cloudEnabled &&
+                cloudBaseUrl == other.cloudBaseUrl &&
+                cloudToken == other.cloudToken &&
+                losslessAudio == other.losslessAudio
+
+        override fun hashCode(): Int {
+            var result = System.identityHashCode(tracks)
+            result = 31 * result + cloudEnabled.hashCode()
+            result = 31 * result + cloudBaseUrl.hashCode()
+            result = 31 * result + cloudToken.hashCode()
+            result = 31 * result + losslessAudio.hashCode()
+            return result
+        }
+    }
+
     fun connect() {
         if (controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
-        // Cloud state (token/baseUrl/availability) can change while a queue is playing; refresh
-        // the prefetch target from the repository data flow as well as from player callbacks.
+        // Narrow to the fields prefetch and audio-mode selection actually depend on so unrelated
+        // AppData writes (recent plays, settings, sync watermarks) do not scan the queue on Main.
         scope.launch(main) {
-            repository.data.collect {
-                updateNextPrefetch()
-                refreshAudioMode()
-            }
+            repository.data
+                .map { data ->
+                    PlaybackRepoKey(
+                        tracks = data.tracks,
+                        cloudEnabled = data.cloud.enabled,
+                        cloudBaseUrl = data.cloud.baseUrl,
+                        cloudToken = data.cloud.token,
+                        losslessAudio = data.settings.losslessAudio,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect {
+                    updateNextPrefetch()
+                    refreshAudioMode()
+                }
         }
         future.addListener(
             {
@@ -230,11 +274,10 @@ class PlaybackEngine(
             shuffler = shuffler,
         )
         _error.value = null
-        Diagnostics.log(
-            "playback",
+        Diagnostics.log("playback") {
             "playContext name=$contextName id=$contextId shuffle=$shuffle randomStart=$randomStart " +
-                "queue=${snapshot.entries.size} start=$start ${Diagnostics.memorySummary()}",
-        )
+                "queue=${snapshot.entries.size} start=$start ${Diagnostics.memorySummary()}"
+        }
         applyFullQueue(playWhenReady = true, positionMs = 0L)
         return true
     }
@@ -490,11 +533,10 @@ class PlaybackEngine(
     fun setAppForeground(foreground: Boolean) {
         if (appForeground == foreground) return
         appForeground = foreground
-        Diagnostics.log(
-            "playback",
+        Diagnostics.log("playback") {
             "app foreground=$foreground queue=${snapshot.entries.size} current=${snapshot.currentUid.orEmpty()} " +
-                Diagnostics.memorySummary(),
-        )
+                Diagnostics.memorySummary()
+        }
         if (foreground) {
             controller?.let { c ->
                 publish()
@@ -687,11 +729,10 @@ class PlaybackEngine(
                     if (c.isPlaying && SystemClock.elapsedRealtime() - lastPersistAt >= POSITION_PERSIST_MS) {
                         persist()
                         val track = snapshot.currentEntry?.let { trackFor(it) }
-                        Diagnostics.log(
-                            "playback",
+                        Diagnostics.log("playback") {
                             "heartbeat track=${track?.id.orEmpty()} pos=${c.currentPosition} dur=${c.duration} " +
-                                "queue=${snapshot.entries.size} ${Diagnostics.memorySummary()}",
-                        )
+                                "queue=${snapshot.entries.size} ${Diagnostics.memorySummary()}"
+                        }
                     }
                 }
             } finally {
@@ -771,11 +812,38 @@ class PlaybackEngine(
     }
 
     private fun refreshAudioMode() {
-        val losslessAudio = repository.data.value.settings.losslessAudio
-        val signatures = snapshot.entries.mapNotNull { entry ->
-            trackFor(entry)?.let(PlaybackQueuePolicy::formatSignature)
+        val data = repository.data.value
+        val losslessAudio = data.settings.losslessAudio
+        val entries = snapshot.entries
+        val tracks = data.tracks
+        if (lastAudioModeLossless == losslessAudio &&
+            lastAudioModeEntries === entries &&
+            lastAudioModeTracks === tracks
+        ) {
+            return
         }
-        val mode = PlaybackQueuePolicy.effectiveMode(losslessAudio, signatures)
+        lastAudioModeLossless = losslessAudio
+        lastAudioModeEntries = entries
+        lastAudioModeTracks = tracks
+        val mode = if (!losslessAudio) {
+            PlaybackAudioMode.NORMALIZED_SEAMLESS
+        } else {
+            // Short-circuit on the first mismatched format instead of allocating a full signature
+            // list for every entry on large queues.
+            var first: String? = null
+            var uniform = true
+            for (entry in entries) {
+                val track = data.track(entry.trackId) ?: continue
+                val sig = PlaybackQueuePolicy.formatSignature(track)
+                if (first == null) {
+                    first = sig
+                } else if (sig != first) {
+                    uniform = false
+                    break
+                }
+            }
+            if (uniform) PlaybackAudioMode.LOSSLESS else PlaybackAudioMode.NORMALIZED_SEAMLESS
+        }
         if (_audioMode.value != mode) _audioMode.value = mode
     }
 
@@ -828,10 +896,9 @@ class PlaybackEngine(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            Diagnostics.log(
-                "playback",
-                "isPlaying=$isPlaying track=${snapshot.currentEntry?.trackId.orEmpty()} position=${snapshot.positionMs}",
-            )
+            Diagnostics.log("playback") {
+                "isPlaying=$isPlaying track=${snapshot.currentEntry?.trackId.orEmpty()} position=${snapshot.positionMs}"
+            }
             publish()
             persist()
         }
@@ -841,7 +908,7 @@ class PlaybackEngine(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            Diagnostics.log("playback", "state=$playbackState track=${snapshot.currentEntry?.trackId.orEmpty()}")
+            Diagnostics.log("playback") { "state=$playbackState track=${snapshot.currentEntry?.trackId.orEmpty()}" }
             publish()
             if (playbackState == Player.STATE_ENDED) persist()
         }
@@ -852,11 +919,10 @@ class PlaybackEngine(
                 snapshot = snapshot.copy(currentUid = uid, positionMs = 0L)
                 persist()
             }
-            Diagnostics.log(
-                "playback",
+            Diagnostics.log("playback") {
                 "track transition reason=$reason uid=${uid.orEmpty()} track=${snapshot.currentEntry?.trackId.orEmpty()} " +
-                    "queue=${snapshot.entries.size} ${Diagnostics.memorySummary()}",
-            )
+                    "queue=${snapshot.entries.size} ${Diagnostics.memorySummary()}"
+            }
             publish()
         }
 
@@ -868,7 +934,7 @@ class PlaybackEngine(
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 snapshot = snapshot.copy(positionMs = newPosition.positionMs.coerceAtLeast(0L))
                 persist()
-                Diagnostics.log("playback", "seek position=${newPosition.positionMs}")
+                Diagnostics.log("playback") { "seek position=${newPosition.positionMs}" }
             }
             publish()
         }
@@ -878,7 +944,7 @@ class PlaybackEngine(
                 snapshot = snapshot.copy(repeatMode = repeatMode)
                 persist()
             }
-            Diagnostics.log("playback", "repeatMode=$repeatMode")
+            Diagnostics.log("playback") { "repeatMode=$repeatMode" }
             publish()
         }
 

@@ -182,7 +182,9 @@ fun ArtistScreen(
     }
 
     // Playable tracks first, then most recently added; stable title tiebreak.
-    val sortedTracks = remember(artistTracks, library.cloud) {
+    val cloudEnabled = library.cloud.enabled && library.cloud.token.isNotBlank()
+    val cloudBaseUrl = library.cloud.baseUrl
+    val sortedTracks = remember(artistTracks, cloudEnabled, cloudBaseUrl) {
         val playableIds = artistTracks
             .asSequence()
             .filter { vm.canPlay(it) }

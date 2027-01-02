@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -85,11 +88,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.muify.app.MuifyApplication
-import com.muify.app.i18n.AppLanguage
 import com.muify.app.i18n.LocalAppLanguage
 import com.muify.app.i18n.LocalStrings
 import com.muify.app.i18n.layoutDirectionFor
 import com.muify.app.i18n.stringsFor
+import com.muify.app.ui.components.LocalAnimationsEnabled
 import com.muify.app.ui.components.MuifyBrandMark
 import com.muify.app.ui.components.MuifySnackbarHost
 import com.muify.app.ui.components.UpdatePrompt
@@ -158,8 +161,10 @@ fun MuifyApp() {
     val scope = rememberCoroutineScope()
 
     val ready by vm.ready.collectAsStateWithLifecycle()
-    val library by vm.library.collectAsStateWithLifecycle()
     val player by vm.player.collectAsStateWithLifecycle()
+    val currentTrack by vm.currentTrack.collectAsStateWithLifecycle()
+    val language by vm.language.collectAsStateWithLifecycle()
+    val torrentsEnabled by vm.torrentsEnabled.collectAsStateWithLifecycle()
     val activeTransfers by vm.activeTransfers.collectAsStateWithLifecycle()
     val nowPlayingOpen by vm.nowPlayingOpen.collectAsStateWithLifecycle()
     val queueOpen by vm.queueOpen.collectAsStateWithLifecycle()
@@ -184,11 +189,13 @@ fun MuifyApp() {
     }
 
     val density = LocalDensity.current
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    // derivedStateOf: the root only recomposes when the keyboard shows/hides, not on every frame
+    // of the IME inset animation.
+    val imeInsets = WindowInsets.ime
+    val imeVisible by remember(imeInsets, density) { derivedStateOf { imeInsets.getBottom(density) > 0 } }
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Bottom navigation stays visible on album / playlist / artist / release detail screens.
     val showBottomBar = (isRootTab || isDetailTab) && !imeVisible
-    val currentTrack = player.currentTrackId?.let { library.track(it) }
     val showMini = player.active && currentTrack != null && !nowPlayingOpen
     val overlayOpen = nowPlayingOpen || queueOpen || lyricsOpen
     val isSettingsDestination = destination?.hasRoute<SettingsRoute>() == true
@@ -303,7 +310,6 @@ fun MuifyApp() {
         navigateRoot(HomeRoute)
     }
 
-    val language = AppLanguage.normalize(library.settings.language)
     val strings = remember(language) { stringsFor(language) }
     val layoutDirection = layoutDirectionFor(language)
     MuifyTheme(language) {
@@ -321,7 +327,25 @@ fun MuifyApp() {
         LocalTrackQueue provides vm::addToQueue,
     ) {
         Box(Modifier.fillMaxSize().background(MuifyColors.Base)) {
-            Column(Modifier.fillMaxSize().imePadding()) {
+            val nowPlayingVisibility = remember { MutableTransitionState(false) }
+                .apply { targetState = nowPlayingOpen }
+            val queueVisibility = remember { MutableTransitionState(false) }
+                .apply { targetState = queueOpen }
+            val lyricsVisibility = remember { MutableTransitionState(false) }
+                .apply { targetState = lyricsOpen }
+            // HWUI does not cull occluded full-screen layers. Setting alpha = 0 on settled covered
+            // layers skips GPU rendering of hidden lists, gradients, and 24dp album-art shadows.
+            val mainContentCovered = nowPlayingVisibility.currentState && nowPlayingVisibility.isIdle
+            val nowPlayingCovered = (queueVisibility.currentState && queueVisibility.isIdle) ||
+                (lyricsVisibility.currentState && lyricsVisibility.isIdle)
+
+            CompositionLocalProvider(LocalAnimationsEnabled provides !mainContentCovered) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .imePadding()
+                        .graphicsLayer { alpha = if (mainContentCovered) 0f else 1f },
+                ) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (!ready) {
                         SplashScreen()
@@ -481,10 +505,11 @@ fun MuifyApp() {
                     )
                 }
             }
+            }
 
             // Full-screen overlays sit above the content and bottom chrome.
             AnimatedVisibility(
-                visible = nowPlayingOpen,
+                visibleState = nowPlayingVisibility,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
                 modifier = Modifier.fillMaxSize(),
@@ -493,10 +518,11 @@ fun MuifyApp() {
                     vm = vm,
                     onCollapse = vm::closeNowPlaying,
                     onOpenSource = ::openSource,
+                    isCovered = nowPlayingCovered,
                 )
             }
             AnimatedVisibility(
-                visible = queueOpen,
+                visibleState = queueVisibility,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
                 modifier = Modifier.fillMaxSize(),
@@ -504,7 +530,7 @@ fun MuifyApp() {
                 QueueOverlay(vm = vm, onClose = vm::closeQueue)
             }
             AnimatedVisibility(
-                visible = lyricsOpen,
+                visibleState = lyricsVisibility,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
                 modifier = Modifier.fillMaxSize(),
@@ -673,7 +699,7 @@ fun MuifyApp() {
                         overlays.addMusicOpen = false
                         openSearchFor(null)
                     },
-                    torrentsEnabled = library.settings.torrentsEnabled,
+                    torrentsEnabled = torrentsEnabled,
                     onAddTorrent = {
                         overlays.addMusicOpen = false
                         overlays.openTorrents()

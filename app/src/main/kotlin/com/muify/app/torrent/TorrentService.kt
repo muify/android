@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 class TorrentService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collectJob: Job? = null
+    private var deferredNotifyJob: Job? = null
     private var lastSummary: String = ""
     private var lastNotifyAt: Long = 0L
     private var foregroundStarted = false
@@ -60,6 +62,8 @@ class TorrentService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        deferredNotifyJob?.cancel()
+        deferredNotifyJob = null
         collectJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -77,8 +81,9 @@ class TorrentService : Service() {
         } else {
             -1
         }
-        val summary = "${active.size}|${current.id}|${current.status}|${percent}|" +
-            "${current.downloadRate / 1024L}|${current.numPeers}"
+        // Key only on count, task id, status, and whole-percent progress so rate/peer jitter
+        // never triggers redundant system_server + SystemUI notification updates.
+        val summary = "${active.size}|${current.id}|${current.status}|$percent"
         val now = SystemClock.elapsedRealtime()
         if (!foregroundStarted) {
             val notification = buildNotification(active, current, percent)
@@ -91,8 +96,21 @@ class TorrentService : Service() {
             }
             return
         }
-        // Identical progress never re-posts; real changes are limited to one update per second.
-        if (summary == lastSummary || now - lastNotifyAt < NOTIFY_MIN_INTERVAL_MS) return
+        if (summary == lastSummary) return
+        val elapsed = now - lastNotifyAt
+        if (elapsed < NOTIFY_MIN_INTERVAL_MS) {
+            if (deferredNotifyJob?.isActive != true) {
+                val delayMs = (NOTIFY_MIN_INTERVAL_MS - elapsed).coerceAtLeast(50L)
+                deferredNotifyJob = serviceScope.launch {
+                    delay(delayMs)
+                    deferredNotifyJob = null
+                    render((application as MuifyApplication).container.torrents.tasks.value)
+                }
+            }
+            return
+        }
+        deferredNotifyJob?.cancel()
+        deferredNotifyJob = null
         lastSummary = summary
         lastNotifyAt = now
         getSystemService(NotificationManager::class.java)
@@ -184,6 +202,8 @@ class TorrentService : Service() {
     }
 
     private fun stopSelfSafely() {
+        deferredNotifyJob?.cancel()
+        deferredNotifyJob = null
         if (foregroundStarted) {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             foregroundStarted = false
@@ -196,7 +216,7 @@ class TorrentService : Service() {
         private const val TAG = "TorrentService"
         private const val CHANNEL_ID = "muify_torrents"
         private const val NOTIFICATION_ID = 4103
-        private const val NOTIFY_MIN_INTERVAL_MS = 1_000L
+        private const val NOTIFY_MIN_INTERVAL_MS = 3_000L
 
         fun ensureRunning(context: Context) {
             runCatching {

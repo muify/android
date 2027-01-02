@@ -34,6 +34,7 @@ import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
+import org.libtorrent4j.swig.alert
 import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentInfo
@@ -78,9 +79,18 @@ class TorrentEngine(
     private var sessionManager: SessionManager? = null
     private val completing = ConcurrentHashMap.newKeySet<String>()
     private val metadataStartedAt = ConcurrentHashMap<String, Long>()
+    private data class StallState(val doneBytes: Long, val sinceMs: Long)
+    private val stallStates = ConcurrentHashMap<String, StallState>()
     private val appliedSelections = ConcurrentHashMap<String, Set<Int>>()
     @Volatile
+    private var appForeground = true
+    @Volatile
     private var lastPollLogAt = 0L
+
+    /** Updates lifecycle visibility so background polling slows down and skips rate/peer churn. */
+    fun setAppForeground(foreground: Boolean) {
+        appForeground = foreground
+    }
 
     init {
         restoreState()
@@ -389,6 +399,7 @@ class TorrentEngine(
                     if (handle != null) sessionManager?.remove(handle)
                 }
                 metadataStartedAt.remove(taskId)
+                stallStates.remove(taskId)
                 appliedSelections.remove(taskId)
                 updateTask(taskId) {
                     it.copy(
@@ -414,6 +425,7 @@ class TorrentEngine(
                 }
                 _tasks.update { list -> list.filterNot { it.id == taskId } }
                 metadataStartedAt.remove(taskId)
+                stallStates.remove(taskId)
                 appliedSelections.remove(taskId)
                 runCatching { File(rootDir, task.saveDirName).deleteRecursively() }
                 runCatching { torrentFile(task.id).delete() }
@@ -468,9 +480,25 @@ class TorrentEngine(
         settings.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
         settings.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
         settings.setBoolean(settings_pack.bool_types.ban_web_seeds.swigValue(), false)
+        settings.connectionsLimit(MOBILE_CONNECTIONS_LIMIT)
+        settings.activeDownloads(MOBILE_ACTIVE_DOWNLOADS)
+        settings.activeSeeds(0)
+        settings.activeLimit(MOBILE_ACTIVE_LIMIT)
+        settings.setInteger(settings_pack.int_types.tick_interval.swigValue(), MOBILE_TICK_INTERVAL_MS)
         settings.setString(settings_pack.string_types.listen_interfaces.swigValue(), "0.0.0.0:6881")
         params.setSettings(settings)
         manager.start(params)
+        // SessionManager.start() resets alert_mask to almost all categories (including piece/block
+        // progress). Narrow it afterwards so libtorrent's alert loop only wakes for events we need.
+        val alertMask = alert.status_notification
+            .or_(alert.error_notification)
+            .or_(alert.storage_notification)
+            .to_int()
+        runCatching {
+            manager.applySettings(
+                SettingsPack().setInteger(settings_pack.int_types.alert_mask.swigValue(), alertMask),
+            )
+        }.onFailure { Log.w(TAG, "Couldn't narrow libtorrent alert mask", it) }
         sessionManager = manager
         Log.i(TAG, "BitTorrent session started")
         return manager
@@ -517,6 +545,7 @@ class TorrentEngine(
             }
         }
         appliedSelections.remove(task.id)
+        stallStates.remove(task.id)
         val reset = task.copy(
             status = if (task.metadataReady) TorrentTaskStatus.CHECKING else TorrentTaskStatus.FETCHING_METADATA,
             error = null,
@@ -554,7 +583,7 @@ class TorrentEngine(
                     } catch (error: Throwable) {
                         Log.w(TAG, "Torrent poll failed", error)
                     }
-                    delay(POLL_INTERVAL_MS)
+                    delay(if (appForeground) POLL_INTERVAL_FOREGROUND_MS else POLL_INTERVAL_BACKGROUND_MS)
                 }
             } finally {
                 var restart = false
@@ -619,6 +648,13 @@ class TorrentEngine(
                 continue
             }
             if (!status.hasMetadata()) {
+                val started = metadataStartedAt.getOrPut(taskId) { nowMs }
+                if (nowMs - started > METADATA_TIMEOUT_MS) {
+                    metadataStartedAt.remove(taskId)
+                    stallStates.remove(taskId)
+                    markFailedAndRemoveHandle(taskId, strings["torrent_manager.error.metadata_timeout"])
+                    continue
+                }
                 if (task.status != TorrentTaskStatus.FETCHING_METADATA) {
                     updateTask(taskId) { it.copy(status = TorrentTaskStatus.FETCHING_METADATA) }
                 }
@@ -691,18 +727,50 @@ class TorrentEngine(
                 else -> TorrentTaskStatus.DOWNLOADING
             }
             val statusChanged = nextStatus != current.status
-            updateTaskIfActive(taskId) {
-                it.copy(
-                    status = nextStatus,
-                    progress = progress,
-                    downloadedBytes = done,
-                    totalBytes = if (wanted > 0L) wanted else it.totalBytes,
-                    downloadRate = status.downloadRate().toLong().coerceAtLeast(0L),
-                    uploadRate = status.uploadRate().toLong().coerceAtLeast(0L),
-                    numPeers = status.numPeers().coerceAtLeast(0),
-                    numSeeds = status.numSeeds().coerceAtLeast(0),
-                    error = null,
-                )
+            val peers = status.numPeers().coerceAtLeast(0)
+            val seeds = status.numSeeds().coerceAtLeast(0)
+            if (nextStatus == TorrentTaskStatus.DOWNLOADING) {
+                val prevStall = stallStates[taskId]
+                if (prevStall == null || done > prevStall.doneBytes || peers > 0) {
+                    stallStates[taskId] = StallState(done, nowMs)
+                } else if (nowMs - prevStall.sinceMs > STALL_TIMEOUT_MS) {
+                    // Pause stalled torrents with zero peers so stopSessionIfIdle() shuts down
+                    // libtorrent and TorrentService instead of draining battery indefinitely.
+                    stallStates.remove(taskId)
+                    runCatching { handle.pause() }
+                    updateTask(taskId) {
+                        it.copy(
+                            status = TorrentTaskStatus.PAUSED,
+                            downloadRate = 0L,
+                            uploadRate = 0L,
+                            numPeers = 0,
+                            numSeeds = 0,
+                            error = "Stalled (no peers)",
+                        )
+                    }
+                    persistState()
+                    continue
+                }
+            } else {
+                stallStates.remove(taskId)
+            }
+            val progressChanged = (progress * 100f).toInt() != (current.progress * 100f).toInt()
+            val publishRates = appForeground || statusChanged || progressChanged ||
+                current.totalBytes != (if (wanted > 0L) wanted else current.totalBytes)
+            if (publishRates) {
+                updateTaskIfActive(taskId) {
+                    it.copy(
+                        status = nextStatus,
+                        progress = progress,
+                        downloadedBytes = done,
+                        totalBytes = if (wanted > 0L) wanted else it.totalBytes,
+                        downloadRate = status.downloadRate().toLong().coerceAtLeast(0L),
+                        uploadRate = status.uploadRate().toLong().coerceAtLeast(0L),
+                        numPeers = peers,
+                        numSeeds = seeds,
+                        error = null,
+                    )
+                }
             }
             if (statusChanged || nextStatus == TorrentTaskStatus.PAUSED) persistState()
         }
@@ -1072,9 +1140,15 @@ class TorrentEngine(
         private const val TAG = "TorrentEngine"
         private const val MAX_TORRENT_BYTES = 5 * 1024 * 1024
         private const val MIN_FREE_MARGIN_BYTES = 20L * 1024 * 1024
-        // 1 Hz is plenty for progress UI and avoids 2x/s JNI status + StateFlow churn.
-        private const val POLL_INTERVAL_MS = 1_000L
+        // 1 Hz in foreground for responsive progress; 5 Hz backoff (5 s) when backgrounded.
+        private const val POLL_INTERVAL_FOREGROUND_MS = 1_000L
+        private const val POLL_INTERVAL_BACKGROUND_MS = 5_000L
         private const val METADATA_TIMEOUT_MS = 3 * 60 * 1000L
+        private const val STALL_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val MOBILE_CONNECTIONS_LIMIT = 50
+        private const val MOBILE_ACTIVE_DOWNLOADS = 2
+        private const val MOBILE_ACTIVE_LIMIT = 4
+        private const val MOBILE_TICK_INTERVAL_MS = 1_000
         @Volatile
         private var nativeVersion: String? = null
     }

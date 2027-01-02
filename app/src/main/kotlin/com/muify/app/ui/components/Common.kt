@@ -41,6 +41,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -288,10 +289,16 @@ fun ExplicitBadge(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * True when decorative looping animations (such as [EqualizerBars]) are visible and allowed to run.
+ * Provided as `false` for content completely covered by a full-screen overlay.
+ */
+val LocalAnimationsEnabled = compositionLocalOf { true }
+
 private val EqualizerStaticHeights = floatArrayOf(0.45f, 0.88f, 0.60f, 0.78f, 0.52f, 0.92f, 0.66f, 0.82f)
 
-/** 10 fps is plenty for a 15dp equalizer glyph and avoids driving 60fps frames while browsing. */
-private const val EQUALIZER_FRAME_MS = 100L
+/** 4 fps aligns with the 250ms playback ticker and avoids driving extra display frames while browsing. */
+private const val EQUALIZER_FRAME_MS = 250L
 
 @Composable
 fun EqualizerBars(
@@ -303,11 +310,13 @@ fun EqualizerBars(
     val count = barCount.coerceIn(1, 8)
     val phase = remember { mutableFloatStateOf(0f) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val active = playing && animationsEnabled
     // The equalizer is tiny; an infinite Compose transition would keep the whole window producing
     // 60fps frames even when nothing else animates, and would keep running while backgrounded.
-    // Update a plain phase state at 10fps only while started, read inside the draw lambda.
-    LaunchedEffect(playing, lifecycleOwner) {
-        if (!playing) return@LaunchedEffect
+    // Update a plain phase state at 4fps only while started and uncovered, read inside the draw lambda.
+    LaunchedEffect(active, lifecycleOwner) {
+        if (!active) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val startedAt = SystemClock.elapsedRealtime()
             while (isActive) {
@@ -318,14 +327,17 @@ fun EqualizerBars(
     }
     val minWidth = 3.dp * count.toFloat() + 2.dp * (count - 1).toFloat()
     Canvas(
-        modifier = modifier.defaultMinSize(minWidth = minWidth, minHeight = 12.dp),
+        modifier = modifier
+            .defaultMinSize(minWidth = minWidth, minHeight = 12.dp)
+            // Own render layer so ticks only re-record this tiny glyph, not the row/list layer.
+            .graphicsLayer {},
     ) {
         val barWidth = 3.dp.toPx()
         val gap = 2.dp.toPx()
         val totalWidth = barWidth * count + gap * (count - 1)
         val startX = (size.width - totalWidth) / 2f
         val maxHeight = size.height.coerceAtLeast(barWidth)
-        val currentPhase = if (playing) phase.floatValue else null
+        val currentPhase = if (active) phase.floatValue else null
         for (i in 0 until count) {
             val fraction = if (currentPhase != null) {
                 val p = (currentPhase + i * 0.29f) % 1f

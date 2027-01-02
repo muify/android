@@ -123,11 +123,13 @@ fun CoverArt(
     iconSize: Dp = 24.dp,
 ) {
     val context = LocalContext.current
+    // Avoid synchronous File.isFile() on the main thread during composition; pruneMissingFiles
+    // clears stale localCoverPath values at startup, and Coil handles missing files gracefully
+    // by keeping the fallback gradient layer visible.
     val localFile = remember(localPath, context) {
         localPath
             ?.takeIf { it.isNotBlank() }
             ?.let { File(context.filesDir, it) }
-            ?.takeIf { it.isFile }
     }
     val remoteUrl = coverUrl?.takeIf { it.isNotBlank() }
     val model: Any? = localFile ?: remoteUrl
@@ -140,6 +142,7 @@ fun CoverArt(
         }
     }
     val gradient = remember(seed) { seedGradientColors(seed) }
+    val gradientBrush = remember(gradient) { diagonalGradient(gradient) }
     val description = contentDescription
 
     Box(
@@ -158,7 +161,7 @@ fun CoverArt(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(diagonalGradient(gradient)),
+                .background(gradientBrush),
         )
         Icon(
             imageVector = fallbackIcon,
@@ -418,10 +421,8 @@ fun rememberArtworkPalette(coverUrl: String?, localPath: String?, seed: String):
         localPath
             ?.takeIf { it.isNotBlank() }
             ?.let { File(context.filesDir, it) }
-            ?.takeIf { it.isFile }
     }
     val remoteUrl = coverUrl?.takeIf { it.isNotBlank() }
-    val model: Any? = localFile ?: remoteUrl
     val cacheKey: String? = when {
         localFile != null -> "file:${localFile.absolutePath}"
         remoteUrl != null -> "url:$remoteUrl"
@@ -434,11 +435,11 @@ fun rememberArtworkPalette(coverUrl: String?, localPath: String?, seed: String):
     val state = produceState<List<Color>>(
         initialValue = initial,
         key1 = cacheKey,
-        key2 = seed,
+        key2 = remoteUrl,
+        key3 = seed,
     ) {
         val key = cacheKey
-        val target = model
-        if (key == null || target == null) {
+        if (key == null) {
             value = fallback
             return@produceState
         }
@@ -448,6 +449,9 @@ fun rememberArtworkPalette(coverUrl: String?, localPath: String?, seed: String):
             return@produceState
         }
         val extracted = withContext(Dispatchers.IO) {
+            // Check localFile.isFile on IO instead of the main thread during composition.
+            val target: Any? = localFile?.takeIf { it.isFile } ?: remoteUrl
+            if (target == null) return@withContext null
             runCatching { extractPalette(context, target) }.getOrNull()
         }
         if (extracted != null) {

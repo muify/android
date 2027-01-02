@@ -482,10 +482,12 @@ private fun TrackRowTrailing(
                         trackColor = MuifyColors.ProgressTrack,
                     )
                 } else {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = MuifyColors.Green,
-                        strokeWidth = 2.dp,
+                    // Static icon avoids running an infinite 60fps spinner per pending row.
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MuifyColors.Green,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -497,19 +499,25 @@ private fun TrackRowTrailing(
                     .semantics { contentDescription = strings["track_row.downloading"] },
                 contentAlignment = Alignment.Center,
             ) {
-                if (progress != null) {
-                    CircularProgressIndicator(
+                when {
+                    download?.status == DownloadStatus.QUEUED -> Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MuifyColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    progress != null -> CircularProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.size(18.dp),
                         color = MuifyColors.Green,
                         strokeWidth = 2.dp,
                         trackColor = MuifyColors.ProgressTrack,
                     )
-                } else {
-                    CircularProgressIndicator(
+                    else -> Icon(
+                        imageVector = Icons.Rounded.CloudDownload,
+                        contentDescription = null,
+                        tint = MuifyColors.Green,
                         modifier = Modifier.size(18.dp),
-                        color = MuifyColors.Green,
-                        strokeWidth = 2.dp,
                     )
                 }
             }
@@ -664,10 +672,13 @@ private fun TrackStatusSpinner(
                 trackColor = MuifyColors.ProgressTrack,
             )
         } else {
-            CircularProgressIndicator(
+            // Static icon when progress is unknown: indeterminate spinners run an infinite 60fps
+            // animation for every visible queued/acquiring row.
+            Icon(
+                imageVector = Icons.Rounded.CloudDownload,
+                contentDescription = null,
+                tint = MuifyColors.Green,
                 modifier = Modifier.size(size),
-                color = MuifyColors.Green,
-                strokeWidth = 2.dp,
             )
         }
     }

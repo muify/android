@@ -2,7 +2,6 @@ package com.muify.app.playback
 
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -282,7 +281,19 @@ class EdgeSilenceAudioProcessor(
      */
     private var outputBuffer: ByteBuffer = EMPTY_BUFFER
     private var hasPendingOutput = false
-    private val outputBytes = ByteArrayOutputStream()
+    /**
+     * Reusable staging area for one queueInput() result. The previous ByteArrayOutputStream +
+     * toByteArray() allocated a fresh copy for every decoder buffer (~50x per second), creating
+     * constant GC pressure on the audio thread during playback.
+     */
+    private var staged = ByteArray(0)
+    private var stagedSize = 0
+    private val stage: (ByteArray, Int, Int) -> Unit = { buffer, offset, length ->
+        val needed = stagedSize + length
+        if (staged.size < needed) staged = staged.copyOf(maxOf(needed, staged.size * 2))
+        System.arraycopy(buffer, offset, staged, stagedSize, length)
+        stagedSize = needed
+    }
     private var work = ByteArray(0)
     private var carry = ByteArray(0)
     private var carrySize = 0
@@ -329,17 +340,19 @@ class EdgeSilenceAudioProcessor(
         return inputAudioFormat
     }
 
-    private fun publish(bytes: ByteArray) {
-        if (bytes.isEmpty()) {
+    private fun publishStaged() {
+        val size = stagedSize
+        stagedSize = 0
+        if (size == 0) {
             hasPendingOutput = false
             return
         }
-        if (outputBuffer.capacity() < bytes.size) {
-            outputBuffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        if (outputBuffer.capacity() < size) {
+            outputBuffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
         } else {
             outputBuffer.clear()
         }
-        outputBuffer.put(bytes)
+        outputBuffer.put(staged, 0, size)
         outputBuffer.flip()
         hasPendingOutput = true
     }
@@ -366,22 +379,18 @@ class EdgeSilenceAudioProcessor(
             hasPendingOutput = false
             return
         }
-        outputBytes.reset()
-        current.process(work, 0, usable) { buffer, offset, length ->
-            outputBytes.write(buffer, offset, length)
-        }
-        publish(outputBytes.toByteArray())
+        stagedSize = 0
+        current.process(work, 0, usable, stage)
+        publishStaged()
     }
 
     override fun queueEndOfStream() {
         if (inputEnded) return
         val current = core
         if (current != null) {
-            outputBytes.reset()
-            current.finish { buffer, offset, length ->
-                outputBytes.write(buffer, offset, length)
-            }
-            publish(outputBytes.toByteArray())
+            stagedSize = 0
+            current.finish(stage)
+            publishStaged()
         } else {
             hasPendingOutput = false
         }

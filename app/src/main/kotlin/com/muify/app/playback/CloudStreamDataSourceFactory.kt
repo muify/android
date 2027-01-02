@@ -62,23 +62,29 @@ class CloudStreamDataSourceFactory(
         }
 
         /**
-         * Single process-wide client for long-lived audio streams (one connection pool, one
-         * dispatcher): no overall call timeout, generous read timeout for stalled-but-recovering
-         * networks, and OkHttp's default redirect following.
+         * Derives a streaming client from the app's shared [base] OkHttpClient so API calls and
+         * audio streams reuse one connection pool and dispatcher (avoiding duplicate TLS
+         * handshakes and idle threads).
+         */
+        internal fun deriveClient(base: OkHttpClient): OkHttpClient =
+            base.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+
+        /**
+         * Fallback process-wide client for callers without a shared app client (e.g. unit tests).
          */
         internal fun sharedHttpClient(): OkHttpClient {
             sharedClient?.let { return it }
             synchronized(this) {
                 sharedClient?.let { return it }
-                val client = OkHttpClient.Builder()
-                    .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(60, TimeUnit.SECONDS)
-                    .writeTimeout(15, TimeUnit.SECONDS)
-                    .callTimeout(0, TimeUnit.MILLISECONDS)
-                    .retryOnConnectionFailure(true)
-                    .followRedirects(true)
-                    .followSslRedirects(true)
-                    .build()
+                val client = deriveClient(OkHttpClient())
                 sharedClient = client
                 return client
             }

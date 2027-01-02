@@ -237,7 +237,6 @@ fun LibraryScreen(
 
     val visibleAlbums: List<Album> = remember(allAlbums, library.tracks, sortOption, downloadedOnly, query) {
         val needle = query.trim()
-        val trackById = library.tracks.associateBy { it.id }
         val comparator: Comparator<Album> = when (sortOption) {
             SORT_ALPHABETICAL -> compareBy<Album> { it.title.lowercase() }.thenBy { it.id }
             SORT_CREATOR -> compareBy<Album> { it.artistLine.lowercase() }
@@ -253,7 +252,7 @@ fun LibraryScreen(
                     album.title.contains(needle, ignoreCase = true) ||
                     album.artistLine.contains(needle, ignoreCase = true)
                 val matchesDownloaded = !downloadedOnly || album.trackIds.any { trackId ->
-                    val track = trackById[trackId]
+                    val track = library.track(trackId)
                     track != null && vm.hasLocalAudio(track)
                 }
                 matchesQuery && matchesDownloaded

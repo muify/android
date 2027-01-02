@@ -140,9 +140,11 @@ fun HomeScreen(
     val feedCardSlots = if (expanded) 2 else 1
 
     val tracks = library.tracks
-    val playableTrackIds = remember(tracks, library.cloud) {
-        // Local files and cloud-stream-ready tracks both count as playable; canPlay is cheap
-        // (blank audioPath + streamability check) and scans no library.
+    val cloudEnabled = library.cloud.enabled && library.cloud.token.isNotBlank()
+    val cloudBaseUrl = library.cloud.baseUrl
+    val playableTrackIds = remember(tracks, cloudEnabled, cloudBaseUrl) {
+        // Key only on the cloud streamability config instead of the whole CloudArchiveState so
+        // sync/poll stats updates do not re-filter the entire library.
         tracks
             .filter { track -> vm.canPlay(track) }
             .mapTo(HashSet()) { track -> track.id }

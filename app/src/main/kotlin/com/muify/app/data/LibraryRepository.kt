@@ -82,6 +82,31 @@ private data class RecentPlaysFile(
     val updatedAt: Long = 0L,
 )
 
+@Serializable
+private data class PlaybackPositionFile(
+    val currentUid: String? = null,
+    val positionMs: Long = 0L,
+    val repeatMode: Int = 0,
+)
+
+private data class PlaybackQueueKey(
+    val entries: List<com.muify.app.playback.QueueEntry>,
+    val baseOrder: List<String>,
+    val shuffle: Boolean,
+    val contextName: String,
+    val contextId: String,
+) {
+    companion object {
+        fun from(snapshot: QueueSnapshot) = PlaybackQueueKey(
+            entries = snapshot.entries,
+            baseOrder = snapshot.baseOrder,
+            shuffle = snapshot.shuffle,
+            contextName = snapshot.contextName,
+            contextId = snapshot.contextId,
+        )
+    }
+}
+
 /**
  * Small sidecar for Telegram and Muify Cloud sync state (tokens, cursors, watermarks, cached
  * stats). Keeping these out of the debounced full-library write means a background sync poll or
@@ -155,11 +180,18 @@ class LibraryRepository(
     private val tmpDir = File(context.filesDir, "tmp").apply { mkdirs() }
     private val libraryFile = File(libraryDir, "library.json")
     private val queueFile = File(libraryDir, "playback.json")
+    private val playbackPositionFile = File(libraryDir, "playback_position.json")
     private val recentFile = File(libraryDir, "recent.json")
     private val syncStateFile = File(libraryDir, "sync_state.json")
     private val writeMutex = Mutex()
+    private val persistLock = Any()
     private var persistJob: Job? = null
+    private var firstDirtyAt: Long = 0L
+    @Volatile
+    private var persistDirty = false
     private var queuePersistJob: Job? = null
+    @Volatile
+    private var lastPersistedQueueKey: PlaybackQueueKey? = null
     private var recentPersistJob: Job? = null
     private var syncStatePersistJob: Job? = null
     private var initialized = false
@@ -369,17 +401,39 @@ class LibraryRepository(
     // ---------------------------------------------------------------------------------------------
 
     private fun schedulePersist() {
-        persistJob?.cancel()
-        persistJob = scope.launch(io) {
-            // Coalesce bursts (folder sync, imports, enrichment) into one full-library write.
-            delay(PERSIST_DEBOUNCE_MS)
-            writeData(_data.value)
+        synchronized(persistLock) {
+            val now = clock()
+            if (firstDirtyAt == 0L) firstDirtyAt = now
+            persistDirty = true
+            val elapsed = (now - firstDirtyAt).coerceAtLeast(0L)
+            val waitMs = minOf(PERSIST_DEBOUNCE_MS, (PERSIST_MAX_LATENCY_MS - elapsed).coerceAtLeast(0L))
+            persistJob?.cancel()
+            persistJob = scope.launch(io) {
+                if (waitMs > 0L) delay(waitMs)
+                val shouldWrite = synchronized(persistLock) {
+                    if (!persistDirty) return@synchronized false
+                    persistDirty = false
+                    firstDirtyAt = 0L
+                    true
+                }
+                if (shouldWrite) writeData(_data.value)
+            }
         }
     }
 
+    /** Schedules an immediate flush if there is a pending debounced library write. */
+    fun flushPending() {
+        val dirty = synchronized(persistLock) { persistDirty || persistJob?.isActive == true }
+        if (dirty) scope.launch(io) { flush() }
+    }
+
     suspend fun flush() = withContext(io) {
-        persistJob?.cancel()
-        persistJob = null
+        synchronized(persistLock) {
+            persistJob?.cancel()
+            persistJob = null
+            persistDirty = false
+            firstDirtyAt = 0L
+        }
         // writeData() below writes fresh sidecars for the current snapshot; cancel any earlier
         // debounced sidecar job so an older captured snapshot cannot overwrite them later.
         recentPersistJob?.cancel()
@@ -582,7 +636,19 @@ class LibraryRepository(
 
     suspend fun loadPlaybackSnapshot(): QueueSnapshot? = withContext(io) {
         if (!queueFile.exists()) return@withContext null
-        runCatching { json.decodeFromString<QueueSnapshot>(queueFile.readText()) }.getOrNull()
+        val snapshot = runCatching {
+            json.decodeFromString<QueueSnapshot>(queueFile.readText())
+        }.getOrNull() ?: return@withContext null
+        lastPersistedQueueKey = PlaybackQueueKey.from(snapshot)
+        if (!playbackPositionFile.exists()) return@withContext snapshot
+        val position = runCatching {
+            json.decodeFromString(PlaybackPositionFile.serializer(), playbackPositionFile.readText())
+        }.getOrNull() ?: return@withContext snapshot
+        snapshot.copy(
+            currentUid = position.currentUid,
+            positionMs = position.positionMs,
+            repeatMode = position.repeatMode,
+        )
     }
 
     fun savePlaybackSnapshot(snapshot: QueueSnapshot) {
@@ -592,12 +658,29 @@ class LibraryRepository(
             writeMutex.withLock {
                 runCatching {
                     ensureDirs()
-                    val tmp = File(libraryDir, "playback.json.tmp")
-                    tmp.writeText(json.encodeToString(snapshot))
-                    if (!tmp.renameTo(queueFile)) {
-                        queueFile.delete()
-                        tmp.renameTo(queueFile)
+                    // Split playback persistence so 30s position heartbeats, seeks, and transitions
+                    // only rewrite a ~100-byte file instead of re-encoding a multi-MB queue.
+                    val queueKey = PlaybackQueueKey.from(snapshot)
+                    if (queueKey != lastPersistedQueueKey || !queueFile.exists()) {
+                        writeSidecarFile(
+                            dest = queueFile,
+                            tmpName = "playback.json.tmp",
+                            content = json.encodeToString(snapshot),
+                        )
+                        lastPersistedQueueKey = queueKey
                     }
+                    writeSidecarFile(
+                        dest = playbackPositionFile,
+                        tmpName = "playback_position.json.tmp",
+                        content = json.encodeToString(
+                            PlaybackPositionFile.serializer(),
+                            PlaybackPositionFile(
+                                currentUid = snapshot.currentUid,
+                                positionMs = snapshot.positionMs,
+                                repeatMode = snapshot.repeatMode,
+                            ),
+                        ),
+                    )
                 }
             }
         }
@@ -1668,14 +1751,14 @@ class LibraryRepository(
         }
         // A no-op sync (common while polling for requested audio) must not rewrite a large
         // library.json or throw away derived caches on the UI thread.
-        if (changed) flush()
+        if (changed) schedulePersist()
         report
     }
 
     /**
      * Applies `POST /v1/tracks/status` items to linked cloud tracks without a full manifest sync
-     * and persists when anything changed. A no-op unless the cloud archive is enabled with a
-     * saved token.
+     * and schedules persistence when anything changed. A no-op unless the cloud archive is enabled
+     * with a saved token.
      */
     suspend fun applyCloudTrackStatuses(
         statuses: List<CloudTrackStatusDto>,
@@ -1688,7 +1771,7 @@ class LibraryRepository(
             changed = outcome.data !== current
             outcome.data
         }
-        if (changed) flush()
+        if (changed) schedulePersist()
         result
     }
 
@@ -1727,7 +1810,7 @@ class LibraryRepository(
                 else current
             }
         }
-        if (changed) flush()
+        if (changed) schedulePersist()
         linked
     }
 
@@ -1772,7 +1855,7 @@ class LibraryRepository(
                     data.copy(tracks = data.tracks.toMutableList().also { it[index] = updated })
                 }
             }
-            if (attached != null) flush()
+            if (attached != null) schedulePersist()
             attached
         }
 
@@ -1815,7 +1898,7 @@ class LibraryRepository(
                 current.copy(artistProfiles = current.artistProfiles + (artistId to next))
             }
         }
-        if (changed) flush()
+        if (changed) schedulePersist()
     }
 
     fun markOpened() {
@@ -1830,9 +1913,11 @@ class LibraryRepository(
                 File(context.filesDir, "tmp").deleteRecursively()
                 libraryFile.delete()
                 queueFile.delete()
+                playbackPositionFile.delete()
                 recentFile.delete()
                 syncStateFile.delete()
             }
+            lastPersistedQueueKey = null
             recentPersistJob?.cancel()
             recentPersistJob = null
             syncStatePersistJob?.cancel()
@@ -1857,11 +1942,12 @@ class LibraryRepository(
         val imagesCopied: Int = 0,
     )
 
-    /** Applies a normalized enrichment bundle atomically and persists immediately. */
+    /** Applies a normalized enrichment bundle atomically and schedules persistence if changed. */
     suspend fun applyEnrichment(bundle: EnrichmentBundle, copyAssets: Boolean = false): EnrichmentApplyResult =
         withContext(io) {
+            val before = _data.value
             val result = applyEnrichmentLocked(bundle, copyAssets)
-            flush()
+            if (_data.value !== before) schedulePersist()
             result
         }
 
@@ -1883,7 +1969,7 @@ class LibraryRepository(
 
         val bundleAlbumIds = HashMap<String, MutableSet<String>>()
         for (enrichment in bundle.trackEnrichments) {
-            val target = resolveEnrichmentTarget(enrichment, tracksById.values, byIsrc, byMbid) ?: continue
+            val target = resolveEnrichmentTarget(enrichment, tracksById, byIsrc, byMbid) ?: continue
             val existing = touched[target.id] ?: tracksById[target.id] ?: continue
             val merged = mergeTrackEnrichment(existing, enrichment, now)
             if (merged != existing) touched[target.id] = merged
@@ -1892,7 +1978,7 @@ class LibraryRepository(
                 bundleAlbumIds.getOrPut(legacyAlbumId) { LinkedHashSet<String>() }.add(AlbumIdentity.canonicalId(merged))
             }
         }
-        val enrichedTracks = current.tracks.map { touched[it.id] ?: it }
+        val enrichedTracks = if (touched.isEmpty()) current.tracks else current.tracks.map { touched[it.id] ?: it }
 
         val albumProfiles = current.albumProfiles.toMutableMap()
         val albumProfileKeys = current.albumProfiles.keys
@@ -1978,12 +2064,20 @@ class LibraryRepository(
             merged
         }
         val playlistUpdates = bundle.playlistEnrichments.associateBy { it.playlistId }
-        val playlists = current.playlists.map { playlist ->
-            val update = playlistUpdates[playlist.id] ?: return@map playlist
-            playlist.copy(
-                coverUrl = update.coverUrl?.takeIf(::isHttpUrl) ?: playlist.coverUrl,
-                description = update.description?.takeIf { it.isNotBlank() } ?: playlist.description,
-            )
+        val playlists = if (playlistUpdates.isEmpty()) {
+            current.playlists
+        } else {
+            var playlistsChanged = false
+            val mapped = current.playlists.map { playlist ->
+                val update = playlistUpdates[playlist.id] ?: return@map playlist
+                val updatedPlaylist = playlist.copy(
+                    coverUrl = update.coverUrl?.takeIf(::isHttpUrl) ?: playlist.coverUrl,
+                    description = update.description?.takeIf { it.isNotBlank() } ?: playlist.description,
+                )
+                if (updatedPlaylist != playlist) playlistsChanged = true
+                updatedPlaylist
+            }
+            if (playlistsChanged) mapped else current.playlists
         }
         val tracksUpdated = tracks.count { track -> tracksById[track.id] != track }
         val albumsUpdated = if (albumProfiles != current.albumProfiles) {
@@ -1992,7 +2086,11 @@ class LibraryRepository(
         val artistsUpdated = if (artistProfiles != current.artistProfiles) {
             artistProfiles.keys.count { artistProfiles[it] != current.artistProfiles[it] }
         } else 0
-        val playlistsUpdated = playlists.zip(current.playlists).count { it.first != it.second }
+        val playlistsUpdated = if (playlists === current.playlists) {
+            0
+        } else {
+            playlists.zip(current.playlists).count { it.first != it.second }
+        }
 
         result = EnrichmentApplyResult(tracksUpdated, albumsUpdated, artistsUpdated, playlistsUpdated, imagesCopied)
         val updated = current.copy(
@@ -2003,21 +2101,21 @@ class LibraryRepository(
         )
         if (updated == current) current else updated
         }
-        schedulePersist()
         return result
     }
 
     private fun resolveEnrichmentTarget(
         enrichment: TrackEnrichment,
-        tracks: Collection<Track>,
+        tracksById: Map<String, Track>,
         byIsrc: Map<String, Track>,
         byMbid: Map<String, Track>,
     ): Track? {
-        enrichment.trackId?.takeIf { it.isNotBlank() }?.let { id -> tracks.firstOrNull { it.id == id } }?.let { return it }
+        enrichment.trackId?.takeIf { it.isNotBlank() }?.let { tracksById[it] }?.let { return it }
         enrichment.isrc?.takeIf { it.isNotBlank() }?.let { byIsrc[it.lowercase()] }?.let { return it }
         enrichment.mbid?.takeIf { it.isNotBlank() }?.let { byMbid[it] }?.let { return it }
         val title = enrichment.title?.trim().orEmpty()
         if (title.isBlank()) return null
+        val tracks = tracksById.values
         return tracks.firstOrNull { track ->
             track.title.equals(title, ignoreCase = true) &&
                 (enrichment.albumTitle.isNullOrBlank() || track.albumTitle.equals(enrichment.albumTitle, ignoreCase = true))
@@ -2192,7 +2290,10 @@ class LibraryRepository(
     companion object {
         private const val TAG = "LibraryRepository"
         private const val MAX_RECENT_PLAYS = 100
-        private const val PERSIST_DEBOUNCE_MS = 500L
+        // Coalesce frequent cloud/enrichment/playlist mutations into a single full-library write,
+        // bounded by PERSIST_MAX_LATENCY_MS so continuous activity still flushes periodically.
+        private const val PERSIST_DEBOUNCE_MS = 3_000L
+        private const val PERSIST_MAX_LATENCY_MS = 15_000L
         private const val RECENT_PERSIST_DEBOUNCE_MS = 500L
         private val RESERVED_PLAYLIST_IDS = setOf(
             MuifyIds.LIKED_PLAYLIST,

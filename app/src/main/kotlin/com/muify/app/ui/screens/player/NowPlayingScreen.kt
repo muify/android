@@ -105,11 +105,10 @@ fun NowPlayingScreen(
     vm: MuifyViewModel,
     onCollapse: () -> Unit,
     onOpenSource: (String) -> Unit,
+    isCovered: Boolean = false,
 ) {
     val player by vm.player.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
-    @Suppress("UNUSED_VARIABLE")
-    val downloads by vm.downloads.collectAsStateWithLifecycle()
     val overlays = LocalOverlays.current
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -210,7 +209,7 @@ fun NowPlayingScreen(
             .graphicsLayer {
                 val h = size.height.coerceAtLeast(1f)
                 translationY = dragOffset
-                alpha = 1f - (dragOffset / h).coerceIn(0f, 1f) * 0.35f
+                alpha = if (isCovered) 0f else 1f - (dragOffset / h).coerceIn(0f, 1f) * 0.35f
             }
             .background(MuifyColors.Base)
             .background(backgroundBrush)
@@ -626,11 +625,12 @@ fun NowPlayingScreen(
                     NowPlayingSeekSection(
                         positionState = vm.playbackPosition,
                         durationMs = durationMs,
-                        playing = player.isPlaying,
+                        playing = player.isPlaying && !isCovered,
                         // Track identity plus queue position: consecutive duplicate entries still
                         // reset the bar; a queue edit only re-anchors to the real position.
                         trackKey = track.id to player.currentIndex,
                         onSeek = vm::seekTo,
+                        visible = !isCovered,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = seekTopPadding),

@@ -176,9 +176,20 @@ private fun QueueList(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
-    val upcoming = if (currentIndex >= 0) queue.drop(currentIndex + 1) else queue
-    val manualEntries = upcoming.filter { it.origin != QueueOrigin.CONTEXT }
-    val contextEntries = upcoming.filter { it.origin == QueueOrigin.CONTEXT }
+    val upcoming = remember(queue, currentIndex) {
+        if (currentIndex >= 0) queue.drop(currentIndex + 1) else queue
+    }
+    val manualEntries = remember(upcoming) {
+        upcoming.filter { it.origin != QueueOrigin.CONTEXT }
+    }
+    val contextEntries = remember(upcoming) {
+        upcoming.filter { it.origin == QueueOrigin.CONTEXT }
+    }
+    val indexByUid = remember(queue) {
+        val map = HashMap<String, Int>(queue.size * 2)
+        queue.forEachIndexed { index, entry -> map[entry.uid] = index }
+        map
+    }
 
     // Manual (Play next / Add to queue) entries form a contiguous block right after the
     // current entry; these bounds keep drag reordering inside that block.
@@ -228,7 +239,7 @@ private fun QueueList(
                 contentType = { _, _ -> "manual" },
             ) { position, entry ->
                 val track = library.track(entry.trackId) ?: return@itemsIndexed
-                val rawIndex = queue.indexOfFirst { it.uid == entry.uid }
+                val rawIndex = indexByUid[entry.uid] ?: -1
                 val absoluteIndex = if (rawIndex in firstManualIndex..lastManualIndex) {
                     rawIndex
                 } else {

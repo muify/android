@@ -512,8 +512,14 @@ class DownloadEngine(
                         FileOutputStream(tmp, append).use { output ->
                             val buffer = ByteArray(64 * 1024)
                             var nextSpaceCheckAt = written + SPACE_CHECK_INTERVAL_BYTES
+                            var readsSinceCancelCheck = 0
                             while (true) {
-                                if (!isAttemptRunning(trackId, token)) throw DownloadAbortedException()
+                                // Check lock + task status every ~512 KiB instead of every 64 KiB read;
+                                // cancelling the OkHttp call still interrupts input.read() immediately.
+                                if (readsSinceCancelCheck == 0 && !isAttemptRunning(trackId, token)) {
+                                    throw DownloadAbortedException()
+                                }
+                                readsSinceCancelCheck = (readsSinceCancelCheck + 1) and 7
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 output.write(buffer, 0, read)
@@ -525,8 +531,9 @@ class DownloadEngine(
                                     }
                                 }
                                 val nowNanos = System.nanoTime()
-                                val last = lastProgressAt.put(trackId, nowNanos) ?: 0L
+                                val last = lastProgressAt[trackId] ?: 0L
                                 if (nowNanos - last > PROGRESS_UPDATE_INTERVAL_NANOS) {
+                                    lastProgressAt[trackId] = nowNanos
                                     updateProgressIfRunning(trackId, token, written, total)
                                 }
                             }

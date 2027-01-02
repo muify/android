@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -340,6 +341,8 @@ private fun MiniProgressLane(
     Canvas(
         modifier = modifier
             .height(2.dp)
+            // Own render layer so 4 Hz ticks only re-record this lane, not the shadowed mini player.
+            .graphicsLayer {}
             .background(MuifyColors.WhiteOverlay20),
     ) {
         val fraction = if (durationMs > 0L) {

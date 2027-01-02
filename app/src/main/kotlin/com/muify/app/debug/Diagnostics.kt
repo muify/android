@@ -15,6 +15,7 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.system.exitProcess
 
 /** Size at which the active debug log is rotated to `*.1` (keeps at most two log files). */
@@ -74,6 +75,9 @@ object Diagnostics {
     private var appContext: Context? = null
     private val lock = Any()
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US)
+    private val writeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "muify-diagnostics").apply { isDaemon = true }
+    }
     private var crashHandlerInstalled = false
 
     /** Reads the persisted toggle and installs the crash handler. Call once from Application. */
@@ -112,7 +116,13 @@ object Diagnostics {
     /** Appends one event line. Never throws; cheap no-op when logging is off. */
     fun log(category: String, message: String) {
         if (!enabled) return
-        writeLine(category, message)
+        writeLineAsync(category, message)
+    }
+
+    /** Lazy overload so callers avoid building expensive message strings when logging is off. */
+    inline fun log(category: String, message: () -> String) {
+        if (!enabled) return
+        log(category, message())
     }
 
     /** Appends an exception headline and capped stack trace. Never throws. */
@@ -202,6 +212,15 @@ object Diagnostics {
             context.startActivity(chooser)
             true
         }.getOrDefault(false)
+    }
+
+    private fun writeLineAsync(category: String, message: String) {
+        val context = appContext ?: return
+        val clean = message.replace('\n', ' ').replace('\r', ' ').take(MAX_MESSAGE_CHARS)
+        val line = "${timestamp()} [$category] $clean\n"
+        writeExecutor.execute {
+            runCatching { synchronized(lock) { appendDebugLog(logFile(context), line) } }
+        }
     }
 
     private fun writeLine(category: String, message: String) {

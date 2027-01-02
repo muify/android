@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -122,19 +123,45 @@ class SmartDownloadManager(
     private var generation = 0L
     private var heartbeatJob: Job? = null
 
+    private data class TorrentSnapshotKey(
+        val id: String,
+        val status: TorrentTaskStatus,
+        val metadataReady: Boolean,
+        val progressPercent: Int,
+        val hasTotal: Boolean,
+        val error: String?,
+        val selectedAudioCount: Int,
+    )
+
     init {
         scope.launch {
             downloads.tasks.collect { tasks -> onDownloadTasks(tasks) }
         }
         scope.launch {
-            torrents.tasks.collect { tasks -> onTorrentTasks(tasks) }
+            // Ignore rate/peer-only updates from TorrentEngine so SmartDownloadManager does not
+            // recompute file lists and quality labels every second during downloads.
+            torrents.tasks
+                .distinctUntilChanged { old, new -> torrentKey(old) == torrentKey(new) }
+                .collect { tasks -> onTorrentTasks(tasks) }
         }
     }
 
+    private fun torrentKey(tasks: List<TorrentTask>): List<TorrentSnapshotKey> =
+        tasks.map { task ->
+            TorrentSnapshotKey(
+                id = task.id,
+                status = task.status,
+                metadataReady = task.metadataReady,
+                progressPercent = (task.progress * 100f).toInt().coerceIn(0, 100),
+                hasTotal = task.totalBytes > 0L,
+                error = task.error,
+                selectedAudioCount = task.selectedFileIndices.size,
+            )
+        }
+
     /**
-     * Safety watchdog for metadata deadlines, started only while a smart torrent session is
-     * actually active. The previous always-on 2-second loop woke the process for the entire
-     * lifetime of the app even when no download existed.
+     * Deadline-driven watchdog for smart torrent metadata timeouts. Sleeps until the earliest
+     * pending deadline (capped at [SMART_TORRENT_WATCHDOG_MS]) instead of waking every 2 seconds.
      */
     private fun ensureHeartbeat() {
         synchronized(lock) {
@@ -142,7 +169,8 @@ class SmartDownloadManager(
             heartbeatJob = scope.launch {
                 try {
                     while (true) {
-                        delay(SMART_TORRENT_WATCHDOG_MS)
+                        val waitMs = synchronized(lock) { nextDeadlineWaitMsLocked() } ?: break
+                        delay(waitMs)
                         val active = synchronized(lock) { hasActiveTorrentSessionsLocked() }
                         if (!active) break
                         onTorrentTasks(torrents.tasks.value)
@@ -152,6 +180,18 @@ class SmartDownloadManager(
                     synchronized(lock) { if (heartbeatJob === current) heartbeatJob = null }
                 }
             }
+        }
+    }
+
+    private fun nextDeadlineWaitMsLocked(): Long? {
+        if (paused) return null
+        val activeSessions = sessions.values.filter { it.activeKind == ActiveKind.TORRENT && !it.parked }
+        if (activeSessions.isEmpty()) return null
+        val earliest = activeSessions.mapNotNull { it.metadataDeadline.takeIf { d -> d > 0L } }.minOrNull()
+        return if (earliest != null) {
+            (earliest - now()).coerceIn(500L, SMART_TORRENT_WATCHDOG_MS)
+        } else {
+            SMART_TORRENT_WATCHDOG_MS
         }
     }
 
@@ -1211,6 +1251,6 @@ class SmartDownloadManager(
         private const val SMART_METADATA_TIMEOUT_MS = 30_000L
         private const val SMART_START_TIMEOUT_MS = 60_000L
         private const val ARCHIVE_RESOLVE_TIMEOUT_MS = 10_000L
-        private const val SMART_TORRENT_WATCHDOG_MS = 2_000L
+        private const val SMART_TORRENT_WATCHDOG_MS = 10_000L
     }
 }
